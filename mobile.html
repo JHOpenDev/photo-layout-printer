@@ -263,10 +263,7 @@ function drawStamp(ctx, x, y, w, h, rot, exif, k, img, fill){
   if (exif.place) parts.push(exif.place);
   else if (exif.lat !== null && exif.lat !== undefined)
     parts.push("北纬 " + Math.abs(exif.lat).toFixed(4) + "° · 东经 " + Math.abs(exif.lon).toFixed(4) + "°");
-  if (exif.dt){
-    const d = fmtExifDate(exif.dt);
-    parts.push("拍摄于 " + (parts.length ? d : d.slice(0, 10)));   // 有地点显示到分；无地点只到天
-  }
+  if (exif.dt) parts.push("拍摄于 " + fmtExifDate(exif.dt));   // 有无地点都显示到分
   if (!parts.length) return;
   ctx.save();
   ctx.translate(x + w/2, y + h/2);
