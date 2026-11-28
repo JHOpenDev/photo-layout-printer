@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>把美好时光印出来</title>
-<meta name="app-version" content="20261127.6">
+<meta name="app-version" content="20261129">
 <style>
 :root{--acc:#2563eb;--line:#e3e6ea;--sub:#6b7280;--ok:#15803d;--err:#dc2626}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -263,7 +263,10 @@ function drawStamp(ctx, x, y, w, h, rot, exif, k, img, fill){
   if (exif.place) parts.push(exif.place);
   else if (exif.lat !== null && exif.lat !== undefined)
     parts.push("北纬 " + Math.abs(exif.lat).toFixed(4) + "° · 东经 " + Math.abs(exif.lon).toFixed(4) + "°");
-  if (exif.dt) parts.push("拍摄于 " + fmtExifDate(exif.dt));
+  if (exif.dt){
+    const d = fmtExifDate(exif.dt);
+    parts.push("拍摄于 " + (parts.length ? d : d.slice(0, 10)));   // 有地点显示到分；无地点只到天
+  }
   if (!parts.length) return;
   ctx.save();
   ctx.translate(x + w/2, y + h/2);
@@ -275,7 +278,7 @@ function drawStamp(ctx, x, y, w, h, rot, exif, k, img, fill){
   const minmax = (fill || S.fill) === "contain" ? Math.min : Math.max;
   const sc = rot ? minmax(w/ih, h/iw) : minmax(w/iw, h/ih);
   const a = iw*sc, b = ih*sc;                 // 图像在本地坐标系的绘制尺寸
-  const pad = 2.5*k;
+  const pad = 4.5*k;   // 无边框打印会把整页放大约 2~2.5mm 再裁边（出血），边距必须大于出血量，否则文字行尾看着像被切
   const maxLen = Math.max(...parts.map(t => t.length));
   const availW = Math.min(a, rot ? h : w);            // 可见宽度（槽位与图像的交集）
   let fs = Math.min(3.4, w/14, h/14, (availW - 2*pad) / (maxLen * 1.08 * k)) * k;
