@@ -188,10 +188,6 @@ function markPrinted(list){
   if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete h[k];
   savePrinted(h);
 }
-function printedDup(list){
-  const h = loadPrinted();
-  return list.filter(p => h[p.hash]);
-}
 /* EXIF 里没有拍摄时间时的补救：
    微信导出的文件名 mmexport+13位数字 就是拍摄时间的毫秒时间戳
    （与日志里 18 张有 EXIF 的微信照片对照，16 张完全一致、2 张差 1 秒）；
@@ -233,6 +229,7 @@ async function addPhotos(files){
     });
   }
   render();
+  updatePrintBtn();
   const notes = [];
   if (dups.length) notes.push("已跳过重复选择：" + dups.join("、"));
   if (bad.length) notes.push("已跳过不完整的文件：" + bad.join("、") + "（传输中断会打出自影）");
@@ -252,7 +249,7 @@ async function geocodeMissing(){
     render();
   }
 }
-function rmPhoto(i){ S.photos.splice(i,1); render(); setStatus("", ""); }
+function rmPhoto(i){ S.photos.splice(i,1); render(); updatePrintBtn(); setStatus("", ""); }
 
 /* ================= 排版（一纸一照满幅） ================= */
 function computeAll(){
@@ -476,6 +473,9 @@ let detected = {printer:"", media:"", mediatype:""};
 const PRINTER_ALIAS = {"HP_Smart_Tank_580_590_series__550ACC__20261031200307": "HP Smart Tank 599"};   // 系统里的长名字 → 页面上显示的短名字
 const SIZE_PRI = [/^4x6\.fullbleed$/i, /^4x6$/i, /4x6|6x4|10x15|102x152|om4x6/i, /100x150/i];
 const PHOTO_RE = /photo|photographic|gloss|相|照片|光面|premium/i;
+/* 打印按钮：只有存在未打印过的照片才可用；打印时也只打印未打印的那些 */
+function unprinted(){ return S.photos.filter(p=>!p.printed); }
+function updatePrintBtn(){ $("btnPrint").disabled = !detected.printer || unprinted().length === 0; }
 /* 连接状态：跟在打印机名后面显示 */
 function setConn(ok){
   const el = $("connState");
@@ -501,11 +501,11 @@ async function initPrinter(){
     if (/^(4x6|6x4)/i.test(detected.media)) PAPER = {w:101.6, h:152.4};
     else if (/100x150/i.test(detected.media)) PAPER = {w:100, h:150};
     render();
-    $("btnPrint").disabled = false;
+    updatePrintBtn();
     setConn(true);
   }catch(e){
     $("btnPrint").disabled = true;
-    $("printerName").textContent = "未检测到";
+    $("printerName").textContent = "未检测到";   // updatePrintBtn 在此处保持禁用
     setConn(false);
   }
   loadQueue();
@@ -517,31 +517,31 @@ function makeTitle(){
 }
 async function doPrint(){
   if (!detected.printer){ setStatus("err", "未检测到打印机"); return; }
-  if (!S.photos.length){ setStatus("err", "请先添加照片"); return; }
-  const dup = printedDup(S.photos);
-  if (dup.length){
-    setStatus("err", "⚠️ 以下照片已打印过，不能重复打印：" + dup.map(p=>p.name).join("、") + "（如卡纸需重打，请先在队列面板重置记录）");
-    return;
-  }
+  const list = unprinted();
+  if (!list.length){ setStatus("err", "照片都已打印过，不能重复打印（如卡纸需重打，请在任务面板重置记录）"); return; }
+  const all = S.photos;
+  S.photos = list;                                  // 只生成未打印照片的 PDF
   setStatus("", "正在生成 PDF…");
   let blob;
   try{ blob = await buildPDFBytes(); }
-  catch(e){ setStatus("err", "✕ " + e.message); return; }
+  catch(e){ S.photos = all; render(); setStatus("err", "✕ " + e.message); return; }
   const buf = new Uint8Array(await blob.arrayBuffer());
-  setStatus("", "正在发送到打印机…（" + S.photos.length + " 张照片）");
+  setStatus("", "正在发送到打印机…（" + list.length + " 张照片）");
   try{
     const r = await fetch("/api/print", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({pdf: bytesToB64(buf), printer: detected.printer,
         copies: 1, media: detected.media, mediatype: detected.mediatype,
         mediatype_name: "MediaType", quality: true, fit: false, title: makeTitle(),  /* PDF=打印机原尺寸，禁止 CUPS 再缩放 */
         meta: {paper: {w: PAPER.w, h: PAPER.h, mode: S.fill === "contain" ? "6寸完整照片" : "6寸满屏裁剪"},
-          photos: S.photos.map(p=>({name: p.name,
+          photos: list.map(p=>({name: p.name,
             w: p.img.naturalWidth || p.img.width, h: p.img.naturalHeight || p.img.height,
             place: (p.exif && p.exif.place) || "", dt: (p.exif && p.exif.dt) || ""}))}})});
     const d = await r.json();
-    setStatus(d.ok ? "ok" : "err", (d.ok ? "✔ " : "✕ ") + (d.ok ? "已发送，共 " + S.photos.length + " 张照片" : (d.error||"打印失败")));
-    if (d.ok){ setStatus("ok", "✔ 已发送，共 " + S.photos.length + " 张照片"); markPrinted(S.photos); S.photos.forEach(p=>p.printed = true); render(); loadQueue(); }
-  }catch(e){ setStatus("err", "✕ 发送失败：" + e.message); }
+    S.photos = all; render();
+    if (d.ok){ setStatus("ok", "✔ 已发送，共 " + list.length + " 张新照片"); markPrinted(list); list.forEach(p=>p.printed = true); render(); updatePrintBtn(); loadQueue(); }
+    else setStatus("err", "✕ " + (d.error||"打印失败"));
+    updatePrintBtn();
+  }catch(e){ S.photos = all; render(); setStatus("err", "✕ 发送失败：" + e.message); }
 }
 async function doDownload(){
   if (!S.photos.length){ setStatus("err", "请先添加照片"); return; }
@@ -563,7 +563,7 @@ async function loadQueue(){
   let jobs = [];
   try{ jobs = (await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json()).jobs || []; }
   catch(e){ return; }
-  $("qBtn").textContent = "📋 待打印 " + jobs.length + (jobs.length ? " ⚠️" : "");
+  $("qBtn").textContent = "📋 待打印 " + jobs.length;
   const box = $("queueBox");
   if (!queueOpen){ box.style.display = "none"; fitPreview(); return; }   // 面板收起后预览区变高，按新高度重画
   box.style.display = "block";
@@ -580,7 +580,7 @@ async function loadQueue(){
     setStatus("ok", "✔ 已取消全部任务"); loadQueue();
   };
   const rp = box.querySelector("#resetPrinted");
-  if (rp) rp.onclick = ()=>{ if (confirm("确定清除本机的已打印记录吗？（清除后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); S.photos.forEach(p=>p.printed = false); render(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
+  if (rp) rp.onclick = ()=>{ if (confirm("确定清除本机的已打印记录吗？（清除后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
   box.querySelectorAll("button[data-job]").forEach(b=> b.onclick = ()=>cancelJob(+b.dataset.job));
   fitPreview();   // 面板展开后预览区变矮，按新高度重画
 }
@@ -608,6 +608,7 @@ function bindUI(){
   dz.addEventListener("drop", e=>{ e.preventDefault(); addPhotos(e.dataTransfer.files); });
   $("qBtn").onclick = ()=>{ queueOpen = !queueOpen; loadQueue(); };
   $("btnPrint").onclick = doPrint;
+  updatePrintBtn();
   syncFillUI();
   $("fillCover").onclick = ()=>setFill("cover");
   $("fillContain").onclick = ()=>setFill("contain");
