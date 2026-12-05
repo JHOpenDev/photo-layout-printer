@@ -3,3 +3,4 @@ job_labels.json
 __pycache__/
 *.pyc
 print_log.json
+printed_sigs.json

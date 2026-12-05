@@ -515,8 +515,12 @@ function makeTitle(){
   for (const p of S.photos) if (!names.includes(p.name)) names.push(p.name);
   return names.length ? names.slice(0,2).join("、") + (names.length>2 ? " 等"+names.length+"个文件" : "") : "手机照片打印";
 }
+let printing = false;
 async function doPrint(){
+  if (printing) return;                             // 防双击：生成/发送期间忽略再次点击
   if (!detected.printer){ setStatus("err", "未检测到打印机"); return; }
+  printing = true;
+  try{
   const list = unprinted();
   if (!list.length){ setStatus("err", "照片都已打印过，不能重复打印（如卡纸需重打，请在任务面板重置记录）"); return; }
   const all = S.photos;
@@ -542,6 +546,7 @@ async function doPrint(){
     else setStatus("err", "✕ " + (d.error||"打印失败"));
     updatePrintBtn();
   }catch(e){ S.photos = all; render(); setStatus("err", "✕ 发送失败：" + e.message); }
+  }finally{ printing = false; updatePrintBtn(); }
 }
 async function doDownload(){
   if (!S.photos.length){ setStatus("err", "请先添加照片"); return; }
@@ -580,7 +585,7 @@ async function loadQueue(){
     setStatus("ok", "✔ 已取消全部任务"); loadQueue();
   };
   const rp = box.querySelector("#resetPrinted");
-  if (rp) rp.onclick = ()=>{ if (confirm("确定清除本机的已打印记录吗？（清除后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
+  if (rp) rp.onclick = ()=>{ if (confirm("确定清除已打印记录吗？（本机与打印服务的记录都会清空，之后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); fetch("/api/reset_printed", {method:"POST"}).catch(()=>{}); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
   box.querySelectorAll("button[data-job]").forEach(b=> b.onclick = ()=>cancelJob(+b.dataset.job));
   fitPreview();   // 面板展开后预览区变矮，按新高度重画
 }

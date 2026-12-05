@@ -11,6 +11,7 @@
   POST /api/open      把 PDF 存到临时文件并用「预览」打开（手动打印备用）
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -158,6 +159,46 @@ def log_print(printer, jid, title, data, pdf, ok, err):
     except Exception as e:
         print("写打印日志失败:", e, file=sys.stderr)
 
+PRINTED_SIGS = os.path.join(ROOT, "printed_sigs.json")
+_sigs_lock = threading.Lock()
+
+def photo_signature(data, pdf):
+    """这批打印的唯一签名：手机端按照片内容属性（文件名+尺寸+拍摄时间），
+    桌面端（无 meta）按 PDF 内容哈希。跨设备/跨页面都一致。"""
+    photos = ((data.get("meta") or {}).get("photos")) or []
+    if photos:
+        key = "|".join(sorted("%s:%s:%s:%s" % (p.get("name",""), p.get("w",""),
+                                               p.get("h",""), p.get("dt","")) for p in photos))
+    else:
+        key = "pdf:" + hashlib.sha256(pdf).hexdigest()
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+def sig_seen(sig):
+    """返回该签名上次打印时间；没打过返回 None"""
+    with _sigs_lock:
+        try:
+            with open(PRINTED_SIGS, encoding="utf-8") as f:
+                seen = json.load(f)
+            return (seen.get(sig) or {}).get("time")
+        except Exception:
+            return None
+
+def sig_record(sig, title):
+    """打印成功后记录签名，最多保留 500 条"""
+    with _sigs_lock:
+        seen = {}
+        try:
+            with open(PRINTED_SIGS, encoding="utf-8") as f:
+                seen = json.load(f)
+        except Exception:
+            seen = {}
+        seen[sig] = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "title": title}
+        items = sorted(seen.items(), key=lambda kv: kv[1].get("time", ""))[-500:]
+        tmp = PRINTED_SIGS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dict(items), f, ensure_ascii=False, indent=1)
+        os.replace(tmp, PRINTED_SIGS)
+
 def handle_print(data):
     printer = (data.get("printer") or "").strip()
     if not printer:
@@ -188,6 +229,14 @@ def handle_print(data):
         f.write(pdf)
 
     title = (data.get("title") or "照片排版打印").strip().replace("\n", " ")[:80] or "照片排版打印"
+
+    # 服务器端防重复：手机/桌面/任何页面共用，本机记录里打过的批次直接拒绝
+    sig = photo_signature(data, pdf)
+    prev = sig_seen(sig)
+    if prev and not data.get("allow_repeat"):
+        return {"ok": False, "duplicate": True,
+                "error": "这批照片在 %s 已打印过，不能重复打印。确需重打请在手机任务面板点「重置已打印记录」" % prev}
+
     cmd = ["lp", "-d", printer, "-n", str(copies), "-t", title]
     if data.get("hold"):
         cmd += ["-o", "job-hold-until=indefinite"]   # 仅测试用：任务保持挂起不打印
@@ -209,6 +258,7 @@ def handle_print(data):
     msg = (out or err).strip()
     if rc == 0:
         jid = record_job_label(printer, msg, title)
+        sig_record(sig, title)   # 只有真正提交成功才记为「已打印」，失败可重试
         log_print(printer, jid, title, data, pdf, True, "")
         return {"ok": True, "message": "已发送到打印机「%s」（任务 #%s）：%s" % (printer, jid or "?", msg),
                 "job": jid, "cmd": " ".join(cmd), "file": path}
@@ -439,6 +489,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, b'{"error":"not found"}')
 
     def do_POST(self):
+        if self.path == "/api/reset_printed":
+            with _sigs_lock:
+                try:
+                    os.remove(PRINTED_SIGS)
+                except OSError:
+                    pass
+            return self._send(200, json.dumps({"ok": True}).encode())
         try:
             n = int(self.headers.get("Content-Length") or 0)
             data = json.loads(self.rfile.read(n))
