@@ -585,7 +585,8 @@ async function loadQueue(){
   try{ jobs = (await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json()).jobs || []; }
   catch(e){ return; }
   const total = jobs.reduce((s,j)=>s+(j.photos||0), 0);
-  $("qBtn").textContent = "📋 待打印 " + (total || jobs.length) + (total ? " 张" : "");
+  $("qBtn").textContent = !jobs.length ? "📋 待打印 0" :
+    "📋 待打印 " + jobs.length + " 个任务" + (total ? " · " + total + " 张" : "");
   const box = $("queueBox");
   if (!queueOpen){ box.style.display = "none"; fitPreview(); return; }   // 面板收起后预览区变高，按新高度重画
   box.style.display = "block";
