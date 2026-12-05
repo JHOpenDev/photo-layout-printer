@@ -584,12 +584,13 @@ async function loadQueue(){
   let jobs = [];
   try{ jobs = (await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json()).jobs || []; }
   catch(e){ return; }
-  $("qBtn").textContent = "📋 待打印 " + jobs.length;
+  const total = jobs.reduce((s,j)=>s+(j.photos||0), 0);
+  $("qBtn").textContent = "📋 待打印 " + (total || jobs.length) + (total ? " 张" : "");
   const box = $("queueBox");
   if (!queueOpen){ box.style.display = "none"; fitPreview(); return; }   // 面板收起后预览区变高，按新高度重画
   box.style.display = "block";
   box.innerHTML = jobs.length
-    ? jobs.map(j=>'<div class="job"><span class="n">#'+j.job+' · '+(j.name||'（未记录）')+'</span><button class="c" data-job="'+j.job+'">取消</button></div>').join("")
+    ? jobs.map(j=>'<div class="job"><span class="n">#'+j.job+' · '+(j.name||'（未记录）')+(j.photos?'（'+j.photos+'张）':'')+'</span><button class="c" data-job="'+j.job+'">取消</button></div>').join("")
     : '<div class="empty">✔ 队列是空的</div>';
   box.innerHTML += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
     (jobs.length ? '<button class="c" id="cancelAllInPanel" style="color:#fff;background:#dc2626;padding:6px 12px">取消全部</button>' : '<span></span>') +

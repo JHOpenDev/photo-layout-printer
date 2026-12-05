@@ -401,11 +401,21 @@ def queue_jobs(printer):
             elapsed = max(0, int(_time.time() - ts.timestamp()))
         except Exception:
             pass
+        # 从打印日志查这个任务包含几张照片（桌面端无 meta 的任务没有张数）
+        photos = 0
+        try:
+            with open(PRINT_LOG, encoding="utf-8") as lf:
+                for r in json.load(lf):
+                    if str(r.get("job")) == jid:
+                        photos = len((r.get("meta") or {}).get("photos") or [])
+                        break
+        except Exception:
+            pass
         jobs.append({"printer": m.group(1), "job": int(jid),
                      "name": labels.get(jid, ""),
                      "state": "打印中" if "job-printing" in blocks.get(jid, "") else "排队中",
                      "user": m.group(3), "size_kb": max(1, round(int(m.group(4)) / 1024)),
-                     "time": m.group(5).strip(), "elapsed_s": elapsed})
+                     "time": m.group(5).strip(), "elapsed_s": elapsed, "photos": photos})
     # 只保留仍在队列中的映射
     if labels:
         save_labels({k: v for k, v in labels.items() if k in pending_ids})
