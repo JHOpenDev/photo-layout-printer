@@ -295,12 +295,18 @@ def record_job_label(printer, lp_output, title):
 
 GEO_CACHE = {}
 
+_geo_last_call = [0.0]   # Nominatim 限速 1 次/秒，全局节流
+
 def geocode_place(lat, lon):
     """GPS 坐标 → 地名（OpenStreetMap 逆地理编码，无密钥）。
     有地标名返回「区·地标」，否则返回区/县级地名；失败返回空串。"""
     key = (round(lat, 3), round(lon, 3))   # ~110m 精度缓存
     if key in GEO_CACHE:
         return GEO_CACHE[key]
+    wait = 1.1 - (_time.time() - _geo_last_call[0])
+    if wait > 0:
+        _time.sleep(wait)
+    _geo_last_call[0] = _time.time()
     q = urllib.parse.urlencode({"format": "jsonv2", "lat": lat, "lon": lon,
                                 "zoom": 18, "accept-language": "zh"})
     url = "https://nominatim.openstreetmap.org/reverse?" + q
@@ -362,7 +368,8 @@ def geocode_place(lat, lon):
     except Exception as e:
         place = ""
         GEO_CACHE["__err__" + str(key)] = str(e)[:80]
-    GEO_CACHE[key] = place
+    if place:
+        GEO_CACHE[key] = place   # 空结果不缓存：网络抖动导致的失败，下次还能重试
     return place
 
 

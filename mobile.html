@@ -236,16 +236,23 @@ async function addPhotos(files){
   setStatus(notes.length ? "err" : "", notes.join("；"));
   geocodeMissing();
 }
+async function resolvePlace(p){
+  const ex = p.exif;
+  if (!ex || ex.lat === null || ex.lat === undefined) return false;
+  try{
+    const r = await fetch("/api/geocode?lat="+ex.lat+"&lon="+ex.lon);
+    const d = await r.json();
+    if (d.place){ ex.place = d.place; return true; }
+  }catch(e){ /* 无网回退经纬度 */ }
+  return false;
+}
 async function geocodeMissing(){
+  let changed = false;
   for (const p of S.photos){
     const ex = p.exif;
     if (!ex || ex.lat === null || ex.lat === undefined || ex.place !== undefined) continue;
     ex.place = "";
-    try{
-      const r = await fetch("/api/geocode?lat="+ex.lat+"&lon="+ex.lon);
-      const d = await r.json();
-      if (d.place) ex.place = d.place;
-    }catch(e){ /* 无网回退经纬度 */ }
+    if (await resolvePlace(p)) changed = true;
     render();
   }
 }
@@ -525,6 +532,15 @@ async function doPrint(){
   if (!list.length){ setStatus("err", "照片都已打印过，不能重复打印（如卡纸需重打，请在任务面板重置记录）"); return; }
   const all = S.photos;
   S.photos = list;                                  // 只生成未打印照片的 PDF
+  // 先把还没解析出地名的照片补解析一遍（选照片后台解析可能失败/未完成），等出来再打印
+  const pending = list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place);
+  if (pending.length){
+    setStatus("", "正在解析拍摄地点…（" + pending.length + " 张）");
+    for (const p of pending) await resolvePlace(p);
+    render();
+    const missing = list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place).length;
+    if (missing) setStatus("", missing + " 张地点没解析到（可能无网络），先用经纬度打印");
+  }
   setStatus("", "正在生成 PDF…");
   let blob;
   try{ blob = await buildPDFBytes(); }
