@@ -1,8 +1,8 @@
 # 照片排版打印系统 / Photo Layout & Print Studio
 
-在 macOS 上一键排版、打印照片的本地小工具：**6 寸相纸自动排两张 3 寸**，也支持 A4 拼版、单张满幅、证件照等多种排版，通过惠普（HP）打印机自动选择照片纸直打，带打印队列管理。纯前端 + Python 标准库，**零第三方依赖**。
+**中文** | [English](README.en.md)
 
-A local photo-layout & printing studio for macOS: auto-fit two 3-inch photos on a 4×6" sheet, A4 layouts, borderless full-bleed prints, and a print-queue manager for HP printers. Vanilla HTML/JS + Python stdlib only — no third-party dependencies.
+在 macOS 上一键排版、打印照片的本地小工具：**6 寸相纸自动排两张 3 寸**，也支持 A4 拼版、单张满幅、证件照等多种排版，通过惠普（HP）打印机自动选择照片纸直打，带打印队列管理。纯前端 + Python 标准库，**零第三方依赖**。
 
 ![界面截图](docs/screenshot.png)
 
