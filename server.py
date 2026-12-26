@@ -134,7 +134,20 @@ def pdf_info(pdf):
         pass
     return out
 
-def log_print(printer, jid, title, data, pdf, ok, err):
+def load_print_log():
+    """读打印日志；文件不存在或损坏返回空列表"""
+    try:
+        with open(PRINT_LOG, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+def save_print_log(logs):
+    """整份写回打印日志，最多留 500 条"""
+    with open(PRINT_LOG, "w", encoding="utf-8") as f:
+        json.dump(logs[-500:], f, ensure_ascii=False, indent=1)
+
+def log_print(printer, jid, title, data, pdf, ok, err, sig=""):
     """把每次打印（含失败）追加到 print_log.json，最多留 500 条"""
     info = pdf_info(pdf)
     rec = {
@@ -144,23 +157,35 @@ def log_print(printer, jid, title, data, pdf, ok, err):
         "copies": max(1, int(data.get("copies") or 1)),
         "media": (data.get("media") or ""), "mediatype": (data.get("mediatype") or ""),
         "quality": bool(data.get("quality")), "fit": bool(data.get("fit", True)),
-        "pdf_bytes": len(pdf), "held": bool(data.get("hold")),
+        "pdf_bytes": len(pdf), "held": bool(data.get("hold")), "sig": sig,
         "meta": data.get("meta") or {}, "error": (err or "")[:200],
     }
     try:
         with _log_lock:
-            logs = []
-            if os.path.exists(PRINT_LOG):
-                with open(PRINT_LOG, encoding="utf-8") as f:
-                    logs = json.load(f)
+            logs = load_print_log()
             logs.append(rec)
-            with open(PRINT_LOG, "w", encoding="utf-8") as f:
-                json.dump(logs[-500:], f, ensure_ascii=False, indent=1)
+            save_print_log(logs)
     except Exception as e:
         print("写打印日志失败:", e, file=sys.stderr)
 
 PRINTED_SIGS = os.path.join(ROOT, "printed_sigs.json")
 _sigs_lock = threading.Lock()
+
+def load_sigs():
+    """读已打印签名表 {签名: {time, title, job}}；没有返回空表"""
+    try:
+        with open(PRINTED_SIGS, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def save_sigs(seen):
+    """原子写回签名表，按时间只留最近 500 条"""
+    items = sorted(seen.items(), key=lambda kv: kv[1].get("time", ""))[-500:]
+    tmp = PRINTED_SIGS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dict(items), f, ensure_ascii=False, indent=1)
+    os.replace(tmp, PRINTED_SIGS)
 
 def photo_signature(data, pdf):
     """这批打印的唯一签名：手机端按照片内容属性（文件名+尺寸+拍摄时间），
@@ -176,28 +201,15 @@ def photo_signature(data, pdf):
 def sig_seen(sig):
     """返回该签名上次打印时间；没打过返回 None"""
     with _sigs_lock:
-        try:
-            with open(PRINTED_SIGS, encoding="utf-8") as f:
-                seen = json.load(f)
-            return (seen.get(sig) or {}).get("time")
-        except Exception:
-            return None
+        return (load_sigs().get(sig) or {}).get("time")
 
-def sig_record(sig, title):
-    """打印成功后记录签名，最多保留 500 条"""
+def sig_record(sig, title, jid=None):
+    """任务提交成功后记录签名（带上任务号，之后这个任务若被取消/超时才能准确释放）"""
     with _sigs_lock:
-        seen = {}
-        try:
-            with open(PRINTED_SIGS, encoding="utf-8") as f:
-                seen = json.load(f)
-        except Exception:
-            seen = {}
-        seen[sig] = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "title": title}
-        items = sorted(seen.items(), key=lambda kv: kv[1].get("time", ""))[-500:]
-        tmp = PRINTED_SIGS + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(dict(items), f, ensure_ascii=False, indent=1)
-        os.replace(tmp, PRINTED_SIGS)
+        seen = load_sigs()
+        seen[sig] = {"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                     "title": title, "job": jid}
+        save_sigs(seen)
 
 def handle_print(data):
     printer = (data.get("printer") or "").strip()
@@ -205,6 +217,11 @@ def handle_print(data):
         printer = list_printers().get("default") or ""
     if not printer:
         return {"ok": False, "error": "未找到可用打印机，请先在 系统设置 → 打印机与扫描仪 中添加"}
+
+    # 提交前先收尾：清掉挡路的卡死任务、释放没打出的照片（否则会被下面的防重复拦住）；
+    # 队列若被 CUPS 自动停用/拒绝任务，先恢复，否则新任务只会排队、永远不会打印
+    reconcile_jobs()
+    queue_fixed = ensure_queue_ready(printer)
 
     try:
         copies = max(1, int(data.get("copies") or 1))
@@ -224,10 +241,6 @@ def handle_print(data):
     if not pdf:
         return {"ok": False, "error": "未收到打印内容"}
 
-    fd, path = tempfile.mkstemp(prefix="photo_print_", suffix=".pdf")
-    with os.fdopen(fd, "wb") as f:
-        f.write(pdf)
-
     title = (data.get("title") or "照片排版打印").strip().replace("\n", " ")[:80] or "照片排版打印"
 
     # 服务器端防重复：手机/桌面/任何页面共用，本机记录里打过的批次直接拒绝
@@ -236,6 +249,10 @@ def handle_print(data):
     if prev and not data.get("allow_repeat"):
         return {"ok": False, "duplicate": True,
                 "error": "这批照片在 %s 已打印过，不能重复打印。确需重打请在手机任务面板点「重置已打印记录」" % prev}
+
+    fd, path = tempfile.mkstemp(prefix="photo_print_", suffix=".pdf")
+    with os.fdopen(fd, "wb") as f:
+        f.write(pdf)
 
     cmd = ["lp", "-d", printer, "-n", str(copies), "-t", title]
     if data.get("hold"):
@@ -258,9 +275,11 @@ def handle_print(data):
     msg = (out or err).strip()
     if rc == 0:
         jid = record_job_label(printer, msg, title)
-        sig_record(sig, title)   # 只有真正提交成功才记为「已打印」，失败可重试
-        log_print(printer, jid, title, data, pdf, True, "")
-        return {"ok": True, "message": "已发送到打印机「%s」（任务 #%s）：%s" % (printer, jid or "?", msg),
+        # 提交成功就记为「已打印」（立刻挡住重复提交）；之后任务若被取消/中止/超时没出纸，由 reconcile_jobs 自动释放
+        sig_record(sig, title, jid)
+        log_print(printer, jid, title, data, pdf, True, "", sig)
+        note = ("（%s）" % "，".join(queue_fixed)) if queue_fixed else ""
+        return {"ok": True, "message": "已发送到打印机「%s」（任务 #%s）：%s%s" % (printer, jid or "?", msg, note),
                 "job": jid, "cmd": " ".join(cmd), "file": path}
     log_print(printer, None, title, data, pdf, False, msg)
     return {"ok": False, "error": "打印命令失败：%s（命令：%s）" % (msg, " ".join(cmd))}
@@ -373,8 +392,8 @@ def geocode_place(lat, lon):
     return place
 
 
-def queue_jobs(printer):
-    """列出某打印机当前未完成的任务，附文件名与状态"""
+def pending_jobs(printer):
+    """解析 lpstat，列出未完成任务（附文件名、状态、已打印时长）；printer 为空 = 所有打印机"""
     cmd = ["lpstat", "-o"] + ([printer] if printer else [])
     _, out, _ = run(cmd)
     _, lout, _ = run(["lpstat", "-l", "-o"] + ([printer] if printer else []))
@@ -411,11 +430,13 @@ def queue_jobs(printer):
                         break
         except Exception:
             pass
+        printing = job_printing_seconds(jid) if "job-printing" in blocks.get(jid, "") else None
         jobs.append({"printer": m.group(1), "job": int(jid),
                      "name": labels.get(jid, ""),
                      "state": "打印中" if "job-printing" in blocks.get(jid, "") else "排队中",
                      "user": m.group(3), "size_kb": max(1, round(int(m.group(4)) / 1024)),
-                     "time": m.group(5).strip(), "elapsed_s": elapsed, "photos": photos})
+                     "time": m.group(5).strip(), "elapsed_s": elapsed,
+                     "printing_s": printing, "photos": photos})
     # 只保留仍在队列中的映射
     if labels:
         save_labels({k: v for k, v in labels.items() if k in pending_ids})
@@ -436,6 +457,185 @@ def cancel_print_jobs(printer, job=None):
     if rc == 0:
         return {"ok": True, "message": msg or ("已取消任务 #%s" % job if job else "已取消全部任务")}
     return {"ok": False, "error": msg or "取消命令执行失败"}
+
+
+def ensure_queue_ready(printer):
+    """队列被 CUPS 自动停用（上一个任务出错后会这样，直到有人手动恢复）或在拒绝新任务时先恢复，
+    否则新任务只会一直排队、永远不打印。返回做了哪些恢复（空 = 本来就正常）"""
+    fixed = []
+    _, opt, _ = run(["lpoptions", "-p", printer])
+    if re.search(r"\bprinter-state=5\b", opt):        # 5 = stopped；数值不随系统语言变
+        rc, out, err = run(["cupsenable", printer], timeout=15)
+        fixed.append("打印队列之前被停用，已重新启用" if rc == 0
+                     else "打印队列处于停用状态，自动启用失败：" + (out or err).strip()[:80])
+    rc, out, _ = run(["lpstat", "-a", printer])
+    # 中文系统写「未接受请求 … Rejecting Jobs」，英文写 not accepting
+    if rc == 0 and re.search(r"未接受|拒绝|not accepting|rejecting", out, re.I):
+        rc, out, err = run(["cupsaccept", printer], timeout=15)
+        fixed.append("打印队列之前拒绝任务，已恢复接收" if rc == 0
+                     else "打印队列拒绝接收任务，自动恢复失败：" + (out or err).strip()[:80])
+    return fixed
+
+
+# 「打印中」任务的时长上限 = 10 分钟 + 每页 6 分钟（正常约 1~3 分钟/页）。
+# 打印机掉线或重启后，CUPS 的 ipp 后端会握着死连接无限等待——既不报错也不重试，
+# 整个队列被它挡住，所以超过上限的直接取消。
+STUCK_BASE, STUCK_PER_PAGE = 600, 360
+_reconcile_lock = threading.Lock()
+_reconciled = set()        # 已核对过最终状态的任务号（内存）
+_gone = {}                 # 不在队列、也查不到历史的任务 → 出现次数（连续两轮才认为 CUPS 已清掉历史）
+_auto_canceled = set()     # 被自动取消的任务号（内存），释放时用于区分原因
+_released_cache = None     # 已释放（没打出、可重新打印）的任务列表
+
+
+def job_printing_seconds(jid):
+    """「打印中」任务已经打印了多少秒：取 CUPS 的开始处理时间，不含排队等待；查不到返回 None"""
+    _, out, _ = run(["ipptool", "-t", "ipp://localhost/jobs/%s" % jid,
+                     "/usr/share/cups/ipptool/get-job-attributes.test"], timeout=5)
+    m = re.search(r"time-at-processing \(integer\) = (\d+)", out)
+    return max(0, int(_time.time()) - int(m.group(1))) if m else None
+
+def stuck_limit(rec):
+    pages = max(1, int(rec.get("pages") or 1))
+    copies = max(1, int(rec.get("copies") or 1))
+    return STUCK_BASE + STUCK_PER_PAGE * pages * copies
+
+def job_history_states():
+    """CUPS 里已结束的任务：{任务号: completed|canceled|aborted}。
+    直接问本机 CUPS 的任务状态（IPP job-state 枚举，英文关键字），不受系统语言影响。
+    不能用 lpstat 的「警报」行判断：被取消的挂起任务那里只写 processing-to-stop-point，
+    和正常完成的任务一样，会误判成已完成"""
+    _, out, _ = run(["ipptool", "-t", "ipp://localhost/",
+                     "/usr/share/cups/ipptool/get-completed-jobs.test"])
+    states, jid = {}, None
+    for line in out.splitlines():
+        m = re.match(r"\s*job-id \(integer\) = (\d+)", line)
+        if m:
+            jid = m.group(1)
+        elif jid:
+            m = re.match(r"\s*job-state \(enum\) = (\S+)", line)
+            if m:
+                states[jid] = m.group(1)
+                jid = None
+    return states
+
+def released_photos():
+    """已释放（没打出、可重新打印）的任务：[{job, name, reason, hashes}]，新的在前。
+    hashes 是手机端的照片内容指纹，手机端据此把本机的「已打印」记录同步去掉"""
+    global _released_cache
+    if _released_cache is None:
+        out = []
+        for r in reversed(load_print_log()):
+            if r.get("released"):
+                out.append({"job": r.get("job"), "name": r.get("title"),
+                            "reason": r.get("released_reason") or "canceled",
+                            "hashes": [p.get("hash") for p in (r.get("meta") or {}).get("photos") or []
+                                       if p.get("hash")]})
+        _released_cache = out[:30]
+    return _released_cache
+
+def release_job(rec, reason):
+    """没出纸的任务（取消/中止/超时）不算已打印：删掉这批照片的签名，日志里标记 released，
+    手机端下次轮询 /api/queue 时会把这些照片恢复成可打印"""
+    sig = rec.get("sig") or ""
+    if not sig and (rec.get("meta") or {}).get("photos"):
+        sig = photo_signature({"meta": rec["meta"]}, b"")   # 早期日志没存签名，按照片属性重算
+    if sig:
+        with _sigs_lock:
+            seen = load_sigs()
+            ent = seen.get(sig)
+            # 同一批照片之后又成功打过（签名已被新任务覆盖）就不动，只释放属于这个任务的记录
+            if ent and _sig_belongs_to(ent, rec):
+                del seen[sig]
+                save_sigs(seen)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        with _log_lock:
+            logs = load_print_log()
+            for r in logs:
+                if str(r.get("job")) == str(rec.get("job")) and r.get("time") == rec.get("time"):
+                    r["released"] = now
+                    r["released_reason"] = reason
+            save_print_log(logs)
+    except Exception as e:
+        print("写打印日志失败:", e, file=sys.stderr)
+    if _released_cache is not None:
+        _released_cache.insert(0, {"job": rec.get("job"), "name": rec.get("title"), "reason": reason,
+                                   "hashes": [p.get("hash") for p in (rec.get("meta") or {}).get("photos") or []
+                                              if p.get("hash")]})
+        del _released_cache[30:]
+    print("任务 #%s 没有打出（%s），已释放照片可重新打印：%s" % (rec.get("job"), reason, rec.get("title")),
+          file=sys.stderr)
+
+def _sig_belongs_to(ent, rec):
+    """签名记录是否属于这个任务：按任务号；升级前的旧记录没存任务号，按时间（相差不超过 5 秒）"""
+    if ent.get("job"):
+        return str(ent["job"]) == str(rec.get("job"))
+    try:
+        fmt = "%Y-%m-%d %H:%M:%S"
+        return abs((datetime.strptime(ent.get("time", ""), fmt)
+                    - datetime.strptime(rec.get("time", ""), fmt)).total_seconds()) <= 5
+    except Exception:
+        return False
+
+def reconcile_jobs():
+    """任务收尾检查（/api/queue 轮询和每次提交打印前都会跑）：
+    ① 「打印中」超过合理时长的任务是卡死的，自动取消，让后面的任务能继续；
+    ② 被取消/中止/超时的任务没出纸，释放这批照片（解除防重复锁定）。"""
+    if not _reconcile_lock.acquire(blocking=False):
+        return                      # 上一轮还没跑完，跳过这次
+    try:
+        tracked = [r for r in load_print_log()
+                   if r.get("ok") and r.get("job") and not r.get("released")
+                   and str(r["job"]) not in _reconciled]
+        if not tracked:
+            return
+        pend = {str(j["job"]): j for j in pending_jobs(None)["jobs"]}
+        need_hist = False
+        for rec in tracked:
+            jid = str(rec["job"])
+            j = pend.get(jid)
+            if j is None:
+                need_hist = True    # 已离开队列，待核对最终状态
+                continue
+            if j["state"] != "打印中":
+                continue            # 还在排队，正常
+            secs = j.get("printing_s")
+            if secs is None or secs <= stuck_limit(rec):
+                continue
+            print("任务 #%s 已打印 %d 分钟仍未完成（上限 %d 分钟），自动取消：%s"
+                  % (jid, secs // 60, stuck_limit(rec) // 60, rec.get("title")), file=sys.stderr)
+            if cancel_print_jobs(None, jid).get("ok"):
+                _auto_canceled.add(jid)
+        if not need_hist:
+            return
+        hist = job_history_states()
+        gone = {}                  # 本轮「不在队列也查不到历史」的任务 → 连续两轮才放弃
+        for rec in tracked:
+            jid = str(rec["job"])
+            if jid in pend:
+                continue            # 还在队列里（含正在取消中的）
+            st = hist.get(jid)
+            if st and st != "completed":
+                release_job(rec, "stuck" if jid in _auto_canceled else st)
+            elif st:
+                _reconciled.add(jid)    # 已完成
+            else:
+                # 查不到历史：多半是刚离开队列还没入档，下一轮再查；连续两轮都查不到 = CUPS 已清掉历史
+                gone[jid] = _gone.get(jid, 0) + 1
+                if gone[jid] >= 2:
+                    _reconciled.add(jid)
+        _gone.clear()
+        _gone.update(gone)
+    finally:
+        _reconcile_lock.release()
+
+def queue_jobs(printer):
+    """列出某打印机当前未完成的任务，附文件名与状态；顺带做一次任务收尾检查
+    （页面每 15 秒轮询一次，所以卡死任务最多十几分钟内会被清掉），
+    并把已释放（可重新打印）的任务带给页面"""
+    reconcile_jobs()
+    return {"jobs": pending_jobs(printer)["jobs"], "released": released_photos()}
 
 
 def handle_open(data):

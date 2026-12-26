@@ -570,7 +570,7 @@ async function doPrint(){
         copies: 1, media: detected.media, mediatype: detected.mediatype,
         mediatype_name: "MediaType", quality: true, fit: false, title: makeTitle(),  /* PDF=打印机原尺寸，禁止 CUPS 再缩放 */
         meta: {paper: {w: PAPER.w, h: PAPER.h, mode: S.fill === "contain" ? "6寸双4寸·完整照片" : "6寸双4寸·满屏裁剪"},
-          photos: list.map(p=>({name: p.name,
+          photos: list.map(p=>({name: p.name, hash: p.hash,   /* 内容指纹：任务没打出被服务器释放时，按它通知本机解锁 */
             w: p.img.naturalWidth || p.img.width, h: p.img.naturalHeight || p.img.height,
             place: (p.exif && p.exif.place) || "", dt: (p.exif && p.exif.dt) || ""}))}})});
     const d = await r.json();
@@ -596,11 +596,41 @@ async function doDownload(){
 
 /* ================= 打印队列 ================= */
 let queueOpen = false;
+/* 没打出的任务（被取消/中止/打印超时）服务器已释放这批照片：把本机「已打印」记录同步去掉，
+   照片就能重新打印，不用再去点「重置已打印记录」 */
+function applyReleases(list){
+  if (!list || !list.length) return;
+  const h = loadPrinted(), unlocked = new Set(), seen = new Set(), jobs = [];
+  let worst = "";
+  for (const r of list){
+    let touched = false;
+    for (const k of (r.hashes || [])){
+      const inStore = !!h[k], loaded = S.photos.some(p=>p.printed && p.hash === k);
+      if (inStore) delete h[k];
+      if (!(inStore || loaded)) continue;
+      unlocked.add(k); touched = true;
+    }
+    if (!touched) continue;
+    if (r.reason !== "canceled") worst = r.reason || worst;
+    if (r.hashes.some(k=>seen.has(k))) continue;   // 同一张照片被取消过多次：只报最新的一次
+    r.hashes.forEach(k=>seen.add(k));
+    jobs.push("#" + r.job);
+  }
+  if (!jobs.length) return;
+  savePrinted(h);
+  for (const p of S.photos) if (unlocked.has(p.hash)) p.printed = false;
+  render(); updatePrintBtn();
+  const what = "任务 " + jobs.slice(0,3).join("、") + (jobs.length > 3 ? " 等" : "") + " 没有打出";
+  if (worst === "stuck") setStatus("err", "⏱ " + what + "（打印超时，已自动取消），照片可以重新打印；再卡住请重启打印机");
+  else if (worst) setStatus("err", "✕ " + what + "（打印机中止了任务），照片可以重新打印");
+  else setStatus("ok", "✔ " + what + "（已取消），照片可以重新打印");
+}
 async function loadQueue(){
   if (!detected.printer) return;
-  let jobs = [];
-  try{ jobs = (await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json()).jobs || []; }
+  let jobs = [], released = [];
+  try{ const d = await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json(); jobs = d.jobs || []; released = d.released || []; }
   catch(e){ return; }
+  applyReleases(released);
   const total = jobs.reduce((s,j)=>s+(j.photos||0), 0);
   $("qBtn").textContent = !jobs.length ? "📋 待打印 0" :
     "📋 待打印 " + jobs.length + " 个任务" + (total ? " · " + total + " 张" : "");
@@ -608,7 +638,7 @@ async function loadQueue(){
   if (!queueOpen){ box.style.display = "none"; fitPreview(); return; }   // 面板收起后预览区变高，按新高度重画
   box.style.display = "block";
   box.innerHTML = jobs.length
-    ? jobs.map(j=>'<div class="job"><span class="n">#'+j.job+' · '+(j.name||'（未记录）')+(j.photos?'（'+j.photos+'张）':'')+'</span><button class="c" data-job="'+j.job+'">取消</button></div>').join("")
+    ? jobs.map(j=>'<div class="job"><span class="n">#'+j.job+' · '+(j.name||'（未记录）')+(j.photos?'（'+j.photos+'张）':'')+(j.state==='打印中' && j.printing_s>=60 ? ' · 已打 '+Math.floor(j.printing_s/60)+' 分钟' : '')+'</span><button class="c" data-job="'+j.job+'">取消</button></div>').join("")
     : '<div class="empty">✔ 队列是空的</div>';
   box.innerHTML += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
     (jobs.length ? '<button class="c" id="cancelAllInPanel" style="color:#fff;background:#dc2626;padding:6px 12px">取消全部</button>' : '<span></span>') +
@@ -617,7 +647,7 @@ async function loadQueue(){
   if (ca) ca.onclick = async ()=>{
     try{ await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({printer: detected.printer})}); }catch(e){}
-    setStatus("ok", "✔ 已取消全部任务"); loadQueue();
+    setStatus("ok", "✔ 已取消全部任务"); loadQueue(); setTimeout(loadQueue, 4000);   /* CUPS 几秒后才把任务移出队列，到时才释放照片 */
   };
   const rp = box.querySelector("#resetPrinted");
   if (rp) rp.onclick = ()=>{ if (confirm("确定清除已打印记录吗？（本机与打印服务的记录都会清空，之后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); fetch("/api/reset_printed", {method:"POST"}).catch(()=>{}); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
@@ -629,7 +659,7 @@ async function cancelJob(job){
     await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({printer: detected.printer, job})});
   }catch(e){}
-  loadQueue();
+  loadQueue(); setTimeout(loadQueue, 4000);   /* 取消后 CUPS 要几秒才把任务移出队列，到时才释放照片 */
 }
 
 /* ================= 界面绑定 ================= */

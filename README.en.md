@@ -16,7 +16,7 @@ A local one-click photo layout & printing studio for macOS: **auto-fit two 4-inc
   - Photos fill cells in order with automatic pagination, one copy per photo
   - Adjustable: paper size (4×6"/5"/7"/A4/A6/custom), cell count, spacing, margins, bleed, crop marks
 - **Print settings auto-linkage**: choosing photo paper automatically carries the right size + photographic media type + photo quality; choosing A4 switches to A4 size + plain media type
-- **Print queue management**: see pending jobs (filename, sequence, printing/queued, elapsed), cancel one or all
+- **Print queue management**: see pending jobs (filename, sequence, printing/queued, elapsed), cancel one or all; a queue that macOS put on hold is resumed automatically, and a job stuck in "printing" past its time limit is cancelled so later jobs are not blocked forever
 - **Three output paths**: print directly / download a PDF with exact physical dimensions / open a preview for manual printing
 - **File integrity checks**: rejects truncated JPEG/PNG transfers (prevents white ghosting on prints)
 
@@ -44,7 +44,7 @@ On the same WiFi, open `http://<computer-ip>:8791/m` (e.g. `http://192.168.1.198
 - Minimal flow: pick photos → preview → print, **4×6" only**, one full-bleed photo per sheet, no other options
 - Landscape photos auto-rotate so the print comes out landscape 4×6"
 - Capture time and GPS place names are read automatically (Chinese place names via OpenStreetMap reverse geocoding) and stamped on the bottom-right corner
-- **Duplicate-print guard**: printed photos are registered locally by content hash; re-printing is intercepted with a warning, and thumbnails carry a "printed" badge. To reprint after a paper jam, hit "Reset printed records" in the 「📋 Jobs」 panel
+- **Duplicate-print guard**: printed photos are registered locally by content hash; re-printing is intercepted with a warning, and thumbnails carry a "printed" badge. To reprint after a paper jam, hit "Reset printed records" in the 「📋 Jobs」 panel. Jobs that never came out (cancelled, aborted or timed out) are released automatically, so those photos can be printed again without resetting
 
 ## Layout
 
