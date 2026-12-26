@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>6寸双4寸 · 把美好时光印出来</title>
+<meta name="app-version" content="20261226-dual4">
+<style>
+:root{--acc:#2563eb;--line:#e3e6ea;--sub:#6b7280;--ok:#15803d;--err:#dc2626}
+*{box-sizing:border-box;margin:0;padding:0}
+/* 纵向弹性布局：预览区吃掉剩余高度，整页尽量一屏放下、不用往下滑 */
+body{font:15px/1.5 -apple-system,"PingFang SC",sans-serif;background:#eef0f3;color:#1d2129;padding:8px 12px 10px;
+     display:flex;flex-direction:column;min-height:100vh}
+@supports (height:100dvh){body{height:100dvh;min-height:0}}   /* 支持动态视口的浏览器用定高：别的内容变多时先压缩预览区 */
+header{flex:none;text-align:center;padding:0 0 4px}
+header h1{font-size:18px;font-weight:700}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:6px;box-shadow:0 1px 3px rgba(0,0,0,.04);flex:none}
+h2{font-size:13px;color:var(--sub);margin-bottom:6px;font-weight:600}
+#dropZone{border:1.5px dashed #c4c9d1;border-radius:12px;padding:10px;text-align:center;color:var(--sub);font-size:14px;cursor:pointer}
+#dropZone:active{background:#eff6ff}
+#dropZone b{color:var(--acc);font-weight:500}
+#fileInput{display:none}
+.fillRow{display:flex;gap:0;margin-bottom:6px;border:1px solid #d8dbe0;border-radius:8px;overflow:hidden}
+.fillRow .seg{flex:1;border:none;background:#fff;padding:5px 0;font-size:13px;color:#6b7280}
+.fillRow .seg.on{background:#2563eb;color:#fff;font-weight:600}
+/* 预览卡片占满剩余高度；#pv 是可左右滑动的相纸条，相纸高度跟着剩余空间伸缩 */
+#pvCard{flex:1 1 auto;display:flex;flex-direction:column}
+#pv{flex:1 1 0;min-height:88px;display:flex;gap:10px;align-items:flex-start;margin:0 -6px;padding:0 6px;
+    overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;scroll-padding:0 6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+#pv::-webkit-scrollbar{display:none}
+#pv .pvItem{position:relative;flex:none;scroll-snap-align:start}
+#pv canvas{display:block}
+#pv .pvDel{position:absolute;z-index:1;width:20px;height:20px;border:none;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:13px;line-height:20px;text-align:center;padding:0}
+#pv .pvDel:active{background:#dc2626}
+#pv .pvPrinted{position:absolute;z-index:1;font-size:9px;line-height:1.2;background:#16a34a;color:#fff;padding:2px 4px;border-radius:4px;white-space:nowrap}
+#pvFoot{display:flex;align-items:center;gap:6px;height:18px;line-height:16px;margin-top:2px;font-size:10.5px;color:var(--sub)}
+#pvHint{flex:1;min-width:0;visibility:hidden;text-align:left;white-space:nowrap}
+#photoCount{flex:none;white-space:nowrap}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:12px}
+.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.btn{width:100%;padding:14px;border-radius:13px;border:none;background:var(--acc);color:#fff;font-size:17px;font-weight:600;cursor:pointer;margin-top:12px}
+.btn:active{opacity:.85}
+.btn:disabled{opacity:.4}
+.btn.gray{background:#fff;border:1px solid var(--line);color:#1d2129;font-size:14px;font-weight:400;padding:11px}
+#qbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+#qBtn{flex:1 1 auto;width:auto;min-width:0;white-space:nowrap;padding:9px;font-size:13px;display:flex;align-items:center;justify-content:center}
+.btn.red{background:#fff;border:1px solid #fecaca;color:#dc2626;font-size:14px;font-weight:500;padding:10px}
+#status{font-size:12.5px;margin-top:10px;min-height:18px;color:var(--sub);word-break:break-all}
+#status:empty{display:none}
+#status.ok{color:var(--ok)}
+#status.err{color:var(--err)}
+#printerInfo{font-size:10.5px;color:var(--sub);margin-bottom:10px;overflow-wrap:anywhere}
+#connState{white-space:nowrap}
+#connState.ok{color:var(--ok)}
+#connState.err{color:var(--err)}
+#queueBox{margin-top:10px;display:none}
+#queueBox .job{display:flex;align-items:center;gap:8px;font-size:12.5px;padding:7px 0;border-top:1px solid #f0f1f3;color:#374151}
+#queueBox .job .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#queueBox .job .c{color:#dc2626;border:none;background:#fef2f2;border-radius:6px;padding:4px 10px;font-size:12px;flex:none}
+#queueBox .empty{font-size:12.5px;color:var(--sub);text-align:center;padding:8px 0}
+</style>
+</head>
+<body>
+<header><h1>把美好时光印出来</h1></header>
+
+<div class="card">
+  <h2>照片</h2>
+  <div id="dropZone">点这里从相册选照片<br><b>可一次多选 · 每张打 1 份</b></div>
+  <input type="file" id="fileInput" accept="image/*" multiple>
+</div>
+
+<div class="card" id="pvCard">
+  <h2>预览（6寸纸双4寸 · 一纸两照）</h2>
+  <div class="fillRow">
+    <button id="fillContain" class="seg">完整照片</button>
+    <button id="fillCover" class="seg">满屏裁剪</button>
+  </div>
+  <div id="pv"></div>
+  <div id="pvFoot"><div id="pvHint">照片较多，可左右滑动查看全部 →</div><div id="photoCount"></div></div>
+  
+</div>
+
+<div class="card">
+  <div id="printerInfo">打印机：<span id="printerName">正在获取…</span> <span id="connState"></span></div>
+  <div id="qbar" style="display:flex;gap:8px;margin-top:10px">
+    <button class="btn gray" id="qBtn" style="margin:0">📋 待打印任务 0</button>
+  </div>
+  <div id="queueBox"></div>
+  <button class="btn" id="btnPrint">打印</button>
+  <div id="status"></div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MM2PT = 72/25.4;
+let PAPER = {w:102, h:152};            // 6寸 相纸（竖向）；探测到打印机 4x6 媒体后对齐其实际尺寸
+const GAP = 2;                          // 两张之间的下刀缝
+let S = { photos: [], stampInfo: true, fill: "contain" }; // 每次打开默认完整照片，手动切换只在当前页面有效
+localStorage.removeItem("mobileFill");                    // 清理旧版本保存的模式，避免误解
+let printerCaps = { pagesizes: [], printer: "" };
+
+/* ================= EXIF（时间/地点） ================= */
+function fmtExifDate(dt){ return (dt||"").slice(0,16).replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3"); }
+function parseExif(bytes){
+  try{
+    let pos = 2, tiff = null;
+    while (pos + 4 <= bytes.length){
+      if (bytes[pos] !== 0xFF) return null;
+      const marker = bytes[pos+1];
+      if (marker === 0xFF){ pos++; continue; }
+      if (marker === 0xD8 || (marker >= 0xD0 && marker <= 0xD9) || marker === 0x01){ pos += 2; continue; }
+      if (marker === 0xDA) return null;
+      const len = (bytes[pos+2] << 8) | bytes[pos+3];
+      if (marker === 0xE1 && bytes[pos+4]===0x45 && bytes[pos+5]===0x78 && bytes[pos+6]===0x69 && bytes[pos+7]===0x66 && bytes[pos+8]===0x00){
+        tiff = bytes.subarray(pos+10, pos+2+len); break;
+      }
+      pos += 2 + len;
+    }
+    if (!tiff || tiff.length < 8) return null;
+    const dv = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+    const le = dv.getUint16(0, false) === 0x4949;
+    const u16 = o => dv.getUint16(o, le), u32 = o => dv.getUint32(o, le);
+    function ifdEntries(off){
+      const n = u16(off), e = {};
+      for (let i = 0; i < n; i++){
+        const en = off + 2 + i*12;
+        const t = u16(en), vt = u16(en+2), cnt = u32(en+4);
+        const sz = ({1:1,2:1,3:2,4:4,5:8,7:1,9:4,10:8}[vt]||1) * cnt;
+        let vo = en + 8;
+        if (sz > 4) vo = u32(en+8);
+        e[t] = {vt, cnt, vo};
+      }
+      return e;
+    }
+    const ifd0 = ifdEntries(u32(4));
+    const exifIfd = ifd0[0x8769] ? ifdEntries(u32(ifd0[0x8769].vo)) : null;
+    let dt = null;
+    const readAscii = en => new TextDecoder("latin1").decode(tiff.subarray(en.vo, en.vo + en.cnt)).replace(/\0/g, "").trim();
+    if (exifIfd && exifIfd[0x9003])      dt = readAscii(exifIfd[0x9003]);   // 拍摄时间
+    else if (exifIfd && exifIfd[0x9004]) dt = readAscii(exifIfd[0x9004]);   // 数字化时间
+    else if (ifd0[0x0132])               dt = readAscii(ifd0[0x0132]);      // 通用时间
+    let lat = null, lon = null;
+    const gpsIfd = ifd0[0x8825] ? ifdEntries(u32(ifd0[0x8825].vo)) : null;
+    if (gpsIfd && gpsIfd[0x0002] && gpsIfd[0x0004]){
+      const rat = en => { const v = []; for (let i = 0; i < en.cnt; i++){ const vo = en.vo + i*8; v.push(u32(vo) / (u32(vo+4) || 1)); } return v; };
+      const dms2deg = (dms, ref) => { const d = rat(dms); const deg = d[0] + (d[1]||0)/60 + (d[2]||0)/3600; return (ref==="S"||ref==="W") ? -deg : deg; };
+      const latRef = gpsIfd[0x0001] ? String.fromCharCode(tiff[gpsIfd[0x0001].vo]) : "N";
+      const lonRef = gpsIfd[0x0003] ? String.fromCharCode(tiff[gpsIfd[0x0003].vo]) : "E";
+      lat = dms2deg(gpsIfd[0x0002], latRef);
+      lon = dms2deg(gpsIfd[0x0004], lonRef);
+    }
+    if (!dt && lat === null) return null;
+    return { dt, lat, lon };
+  }catch(e){ return null; }
+}
+
+/* ================= 照片管理 ================= */
+function checkFileComplete(buf){
+  const n = buf.length;
+  if (n < 64) return false;
+  // JPEG：结束标记 FFD9 应在文件尾部查找。微信等导出的照片常在结束标记后
+  // 追加缩略图/深度图等附加数据（远超 16 字节），只查最后 16 字节会误判为
+  // 不完整；扩到末尾 256KB。真正传输中断的照片结尾不会有该标记，仍会被拦下。
+  if (buf[0]===0xFF && buf[1]===0xD8){
+    for (let i = n-1; i >= Math.max(1, n-262144); i--)
+      if (buf[i]===0xD9 && buf[i-1]===0xFF) return true;
+    return false;
+  }
+  if (buf[0]===0x89 && buf[1]===0x50){
+    return new TextDecoder("latin1").decode(buf.subarray(Math.max(0, n-65536))).includes("IEND");
+  }
+  return true;
+}
+/* 已打印记录：按文件内容指纹识别，防止重复打印 */
+function fnv1a(bytes){
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++){ h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+  h ^= bytes.length; h = Math.imul(h, 0x01000193) >>> 0;
+  return ("0000000" + h.toString(16)).slice(-8) + "-" + bytes.length;
+}
+function loadPrinted(){ try{ return JSON.parse(localStorage.getItem("printedHistory") || "{}"); }catch(e){ return {}; } }
+function savePrinted(h){ try{ localStorage.setItem("printedHistory", JSON.stringify(h)); }catch(e){} }
+function markPrinted(list){
+  const h = loadPrinted(), now = new Date();
+  for (const p of list) h[p.hash] = { name: p.name, time: now.toLocaleString("zh-CN") };
+  const keys = Object.keys(h);
+  if (keys.length > 300) for (const k of keys.slice(0, keys.length - 300)) delete h[k];
+  savePrinted(h);
+}
+/* EXIF 里没有拍摄时间时的补救：
+   微信导出的文件名 mmexport+13位数字 就是拍摄时间的毫秒时间戳
+   （与日志里 18 张有 EXIF 的微信照片对照，16 张完全一致、2 张差 1 秒）；
+   其他文件退而用最后修改时间（截图/保存时间，近似拍摄时间） */
+function fallbackDt(f){
+  let t = 0;
+  const m = /mmexport(\d{13})/.exec(f.name);
+  if (m) t = parseInt(m[1], 10);
+  else if (f.lastModified) t = f.lastModified;
+  if (!t) return "";
+  const d = new Date(t), p = n => String(n).padStart(2, "0");
+  return d.getFullYear()+":"+p(d.getMonth()+1)+":"+p(d.getDate())+" "+
+         p(d.getHours())+":"+p(d.getMinutes())+":"+p(d.getSeconds());
+}
+async function addPhotos(files){
+  const imgs = Array.from(files).filter(f=>f.type.startsWith("image/"));
+  if (!imgs.length) return;
+  const bad = [], dups = [];
+  for (const f of imgs){
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const hash = fnv1a(bytes);
+    // 当前列表里已有相同内容就跳过；文件名不同也能识别。删除后允许重新选择。
+    if (S.photos.some(p=>p.hash === hash)){ dups.push(f.name); continue; }
+    if (!(await (async()=>checkFileComplete(bytes))())){ bad.push(f.name); continue; }
+    let exif = parseExif(bytes);
+    if (!exif || !exif.dt){
+      const s = fallbackDt(f);
+      if (s){
+        if (!exif) exif = {lat:null, lon:null, dt:s};   // 截图等完全无 EXIF 的图
+        else exif.dt = s;
+      }
+    }
+    await new Promise(res=>{
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = ()=>{ S.photos.push({id:(crypto.randomUUID ? crypto.randomUUID() : "p"+Date.now()+"-"+Math.random().toString(36).slice(2,8)), name:f.name, img, exif, hash, printed:!!loadPrinted()[hash]}); res(); };
+      img.onerror = ()=>{ setStatus("err", "无法解码：" + f.name); res(); };
+      img.src = url;
+    });
+  }
+  render();
+  updatePrintBtn();
+  const notes = [];
+  if (dups.length) notes.push("已跳过重复选择：" + dups.join("、"));
+  if (bad.length) notes.push("已跳过不完整的文件：" + bad.join("、") + "（传输中断会打出自影）");
+  setStatus(notes.length ? "err" : "", notes.join("；"));
+  geocodeMissing();
+}
+async function resolvePlace(p){
+  const ex = p.exif;
+  if (!ex || ex.lat === null || ex.lat === undefined) return false;
+  try{
+    const r = await fetch("/api/geocode?lat="+ex.lat+"&lon="+ex.lon);
+    const d = await r.json();
+    if (d.place){ ex.place = d.place; return true; }
+  }catch(e){ /* 无网回退经纬度 */ }
+  return false;
+}
+async function geocodeMissing(){
+  let changed = false;
+  for (const p of S.photos){
+    const ex = p.exif;
+    if (!ex || ex.lat === null || ex.lat === undefined || ex.place !== undefined) continue;
+    ex.place = "";
+    if (await resolvePlace(p)) changed = true;
+    render();
+  }
+}
+function rmPhoto(i){ S.photos.splice(i,1); render(); updatePrintBtn(); setStatus("", ""); }
+
+/* ================= 排版（6寸纸双4寸：上下两个横放4寸格） ================= */
+function computeAll(){
+  const q = S.photos;
+  const nsheets = Math.max(1, Math.ceil(Math.max(q.length, 1) / 2));
+  const sheets = [];
+  for (let i = 0; i < nsheets; i++){
+    const slots = [];
+    for (let j = 0; j < 2; j++){
+      const p = q[i*2+j] || null;
+      let rotC = false;
+      if (p){
+        const iw = p.img.naturalWidth || p.img.width, ih = p.img.naturalHeight || p.img.height;
+        rotC = iw < ih;   // 4寸格横放：竖版照片在格内旋转90°，横版保持原方向
+      }
+      slots.push({x:0, y:j*(PAPER.h/2), w:PAPER.w, h:PAPER.h/2, photo:p, rotC});
+    }
+    sheets.push(slots);
+  }
+  return {paper:PAPER, sheets, per:2, used:q.length, dual4:true};
+}
+/* 把图片 cover 填满矩形 */
+function drawFit(ctx, img, x, y, w, h, rot, fill){
+  const iw = img.naturalWidth||img.width, ih = img.naturalHeight||img.height;
+  const minmax = (fill || S.fill) === "contain" ? Math.min : Math.max;  // contain=完整显示留白边
+  const sc = rot ? minmax(w/ih, h/iw) : minmax(w/iw, h/ih);
+  const a = iw*sc, b = ih*sc;
+  ctx.save();
+  ctx.translate(x+w/2, y+h/2);
+  if (rot) ctx.rotate(Math.PI/2);
+  ctx.drawImage(img, -a/2, -b/2, a, b);
+  ctx.restore();
+}
+/* 照片右下角盖拍摄信息（白描边，随内容方向） */
+function drawStamp(ctx, x, y, w, h, rot, exif, k, img, fill){
+  if (!exif) return;
+  const parts = [];
+  if (exif.place) parts.push(exif.place);
+  else if (exif.lat !== null && exif.lat !== undefined)
+    parts.push("北纬 " + Math.abs(exif.lat).toFixed(4) + "° · 东经 " + Math.abs(exif.lon).toFixed(4) + "°");
+  if (exif.dt) parts.push("拍摄于 " + fmtExifDate(exif.dt));   // 有无地点都显示到分
+  if (!parts.length) return;
+  ctx.save();
+  ctx.translate(x + w/2, y + h/2);
+  if (rot) ctx.rotate(Math.PI/2);
+  // 锚定到图像自身的右下角（本地坐标系内），保证文字永远落在照片里。
+  // 缩放方式必须和 drawFit 一致：完整照片(min)照片比槽位小，若仍按满幅(max)计算，
+  // 锚点会落到照片下方的白边上，时间那行会被相纸边缘裁掉（曾只在照片上看到地点行）。
+  const iw = img.naturalWidth||img.width, ih = img.naturalHeight||img.height;
+  const minmax = (fill || S.fill) === "contain" ? Math.min : Math.max;
+  const sc = rot ? minmax(w/ih, h/iw) : minmax(w/iw, h/ih);
+  const a = iw*sc, b = ih*sc;                 // 图像在本地坐标系的绘制尺寸
+  const pad = 4.5*k;   // 无边框打印会把整页放大约 2~2.5mm 再裁边（出血），边距必须大于出血量，否则文字行尾看着像被切
+  const maxLen = Math.max(...parts.map(t => t.length));
+  const availW = Math.min(a, rot ? h : w);            // 可见宽度（槽位与图像的交集）
+  let fs = Math.min(3.4, w/14, h/14, (availW - 2*pad) / (maxLen * 1.08 * k)) * k;
+  if (fs < 2.2*k){                    // 最小可读字号；超长文字截断加省略号，绝不裁字
+    fs = 2.2*k;
+    const maxChars = Math.max(4, Math.floor((availW - 2*pad) / (fs * 1.08)));
+    for (let i = 0; i < parts.length; i++)
+      if (parts[i].length > maxChars) parts[i] = parts[i].slice(0, maxChars - 1) + "…";
+  }
+  const lh = fs*1.3;
+  ctx.font = fs + 'px -apple-system, "PingFang SC", sans-serif';
+  ctx.textBaseline = "top"; ctx.textAlign = "right";
+  ctx.lineWidth = Math.max(1, 0.55*k); ctx.strokeStyle = "rgba(255,255,255,0.92)";
+  ctx.lineJoin = "round";
+  const vu = Math.min(a/2, (rot ? h : w)/2);          // 可见右缘
+  const vv0 = Math.min(b/2, (rot ? w : h)/2);         // 可见下缘
+  let vv = vv0 - pad - fs;
+  for (let i = parts.length - 1; i >= 0; i--){
+    ctx.strokeText(parts[i], vu - pad, vv);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.fillText(parts[i], vu - pad, vv);
+    vv -= lh;
+  }
+  ctx.restore();
+}
+
+/* ================= 预览 ================= */
+let lastBox = "";                                   // 预览区上次的尺寸；变了才需要重画
+function boxSig(){ const w = $("pv"); return w.clientWidth + "x" + w.clientHeight; }
+function fitPreview(){ if (boxSig() !== lastBox) render(); }   // 提示行出现/消失、横竖屏切换等改变了预览区高度时，按新高度重画
+function render(){
+  const L = computeAll();
+  const wrap = $("pv");
+  const keepLeft = wrap.scrollLeft;                 // 重画后保持已经滑到的位置
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const labelH = 17, padX = 6, padB = 8;           // 相纸上方留一行「第 N 张」，左右和底部给阴影留边
+  const innerW = wrap.clientWidth - padX*2;
+  const heightK = ()=> (Math.max(88, wrap.clientHeight) - labelH - padB) / L.paper.h;   // 按预览区可用高度算出的比例
+  lastBox = boxSig();
+  // 相纸高度 = 预览区可用高度；同时不超过预览区宽度，最高 420px
+  const k = Math.min(heightK(), innerW / L.paper.w, 420 / L.paper.h);
+  const sw = L.paper.w*k, sh = L.paper.h*k;
+  // 用 round 避免浮点误差把刚好整数的高度 ceil 成多 1px，导致相纸下缘被预览区裁掉
+  const cw = Math.round(sw + padX*2), ch = Math.round(labelH + sh + padB);
+  $("photoCount").textContent = S.photos.length ? "已添加 " + S.photos.length + " 张照片" : "";
+  wrap.innerHTML = "";
+  L.sheets.forEach((slots, i)=>{
+    const item = document.createElement("div");
+    item.className = "pvItem";
+    const cv = document.createElement("canvas");
+    cv.width = Math.round(cw*dpr); cv.height = Math.round(ch*dpr);
+    cv.style.width = cw + "px"; cv.style.height = ch + "px";
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#8a8f99"; ctx.font = "11px -apple-system"; ctx.textAlign = "left";
+    ctx.fillText("第 " + (i+1) + " 张", padX, labelH - 5);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.15)"; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+    ctx.fillStyle = "#fff"; ctx.fillRect(padX, labelH, sw, sh);
+    ctx.restore();
+    ctx.strokeStyle = "#d8dbe0"; ctx.strokeRect(padX+.5, labelH+.5, sw-1, sh-1);
+    slots.forEach((s, j)=>{
+      const sx = padX + s.x*k, sy = labelH + s.y*k, sw2 = s.w*k, sh2 = s.h*k;
+      if (s.photo){
+        ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, sw2, sh2); ctx.clip();
+        drawFit(ctx, s.photo.img, sx, sy, sw2, sh2, s.rotC, S.fill);
+        if (S.stampInfo) drawStamp(ctx, sx, sy, sw2, sh2, s.rotC, s.photo.exif, k, s.photo.img, S.fill);
+        ctx.restore();
+        // 每个4寸格都有独立删除入口，索引对应整批照片
+        const del = document.createElement("button");
+        del.type = "button"; del.className = "pvDel"; del.textContent = "✕";
+        del.style.top = (sy + 3) + "px"; del.style.right = (padX + 3) + "px";
+        del.setAttribute("aria-label", "删除第 " + (i*2+j+1) + " 张照片");
+        del.onclick = ()=>rmPhoto(i*2+j);
+        item.appendChild(del);
+        if (s.photo.printed){
+          const tag = document.createElement("div");
+          tag.className = "pvPrinted"; tag.textContent = "已打印";
+          tag.style.top = (sy + 3) + "px"; tag.style.left = (sx + 3) + "px";
+          item.appendChild(tag);
+        }
+      }
+    });
+    // 两个4寸格之间的预览裁切参考线（仅预览，不打印）
+    if (slots.length === 2){
+      ctx.save(); ctx.strokeStyle = "rgba(0,0,0,.16)"; ctx.setLineDash([4,3]);
+      ctx.beginPath(); ctx.moveTo(padX, labelH + sh/2); ctx.lineTo(padX + sw, labelH + sh/2); ctx.stroke(); ctx.restore();
+    }
+    item.appendChild(cv);
+    wrap.appendChild(item);
+  });
+  wrap.scrollLeft = keepLeft;
+  // 提示行始终预留同样的高度，只按最终相纸条是否真的可横滑来控制显隐，避免反复改变布局
+  $("pvHint").style.visibility = wrap.scrollWidth > wrap.clientWidth + 1 ? "visible" : "hidden";
+}
+
+/* ================= PDF 生成 ================= */
+function num(v){ return String(Math.round(v*100)/100); }
+function bytesToB64(bytes){
+  let bin = ""; const CH = 0x2000;
+  for (let i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+CH));
+  return btoa(bin);
+}
+function rasterizeSlot(img, wMM, hMM, rot, exif){
+  const dpi = 300;
+  const tw = Math.max(16, Math.round(wMM/25.4*dpi));
+  const th = Math.max(16, Math.round(hMM/25.4*dpi));
+  const c = document.createElement("canvas"); c.width = tw; c.height = th;
+  const x = c.getContext("2d");
+  x.fillStyle = "#ffffff"; x.fillRect(0, 0, tw, th);
+  drawFit(x, img, 0, 0, tw, th, rot, S.fill);
+  if (S.stampInfo) drawStamp(x, 0, 0, tw, th, rot, exif, dpi/25.4, img, S.fill);
+  return new Promise(res=>c.toBlob(b=>res(b), "image/jpeg", 0.92));
+}
+async function buildPDFBytes(){
+  const L = computeAll();
+  if (!L) throw new Error("还没有照片");
+  const k = MM2PT;
+  const PW = num(L.paper.w*k), PH = num(L.paper.h*k);
+  const images = [], keyMap = new Map();
+  const sheetItems = [];
+  for (const slots of L.sheets){
+    const items = [];
+    for (const s of slots){
+      if (!s.photo) continue;
+      const rot = s.rotC;
+      const tw = Math.max(16, Math.round(s.w/25.4*300));
+      const th = Math.max(16, Math.round(s.h/25.4*300));
+      const key = s.photo.id+"#"+tw+"x"+th;
+      let idx = keyMap.get(key);
+      if (idx === undefined){
+        const blob = await rasterizeSlot(s.photo.img, s.w, s.h, rot, s.photo.exif);
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        idx = images.length; images.push({w:tw, h:th, bytes:buf});
+        keyMap.set(key, idx);
+      }
+      items.push({s, idx});
+    }
+    sheetItems.push(items);
+  }
+  const enc = new TextEncoder();
+  const chunks = []; let pos = 0;
+  const put = b=>{ chunks.push(b); pos += b.length; };
+  const putS = t=>put(enc.encode(t));
+  const offs = [];
+  put(new Uint8Array([0x25,0x50,0x44,0x46,0x2d,0x31,0x2e,0x34,0x0a,0x25,0xe2,0xe3,0xcf,0xd3,0x0a]));
+  function obj(n, s){ offs[n] = pos; putS(n+" 0 obj\n"+s+"\nendobj\n"); }
+  function streamObj(n, dict, bytes){ offs[n] = pos; putS(n+" 0 obj\n"+dict+"\nstream\n"); put(bytes); putS("\nendstream\nendobj\n"); }
+  const nS = sheetItems.length, firstImg = 3 + 2*nS;
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids ["+sheetItems.map((_,i)=>(3+2*i)+" 0 R").join(" ")+"] /Count "+nS+" >>");
+  sheetItems.forEach((items,i)=>{
+    const xo = items.map(it=>" /Im"+it.idx+" "+(firstImg+it.idx)+" 0 R").join("");
+    obj(3+2*i, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+PW+" "+PH+
+               "] /Resources << /XObject <<"+xo+" >> >> /Contents "+(4+2*i)+" 0 R >>");
+    const lines = ["q"];
+    for (const {s, idx} of items){
+      const x1 = Math.max(0, s.x), y1 = Math.max(0, s.y);
+      const W = num((Math.min(L.paper.w, s.x+s.w)-x1)*k), H = num((Math.min(L.paper.h, s.y+s.h)-y1)*k);
+      lines.push("q", W+" 0 0 "+H+" "+num(x1*k)+" "+num(PH-(s.y+s.h)*k)+" cm", "/Im"+idx+" Do", "Q");
+    }
+    lines.push("Q");
+    const cs = lines.join("\n");
+    streamObj(4+2*i, "<< /Length "+enc.encode(cs).length+" >>", enc.encode(cs));
+  });
+  images.forEach((im,j)=>{
+    streamObj(firstImg+j,
+      "<< /Type /XObject /Subtype /Image /Width "+im.w+" /Height "+im.h+
+      " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+im.bytes.length+" >>",
+      im.bytes);
+  });
+  const total = 3 + 2*nS + images.length;
+  const xrefPos = pos;
+  let xref = "xref\n0 "+total+"\n0000000000 65535 f \n";
+  for (let nn=1; nn<total; nn++) xref += String(offs[nn]).padStart(10,"0")+" 00000 n \n";
+  putS(xref);
+  putS("trailer\n<< /Size "+total+" /Root 1 0 R >>\nstartxref\n"+xrefPos+"\n%%EOF\n");
+  return new Blob(chunks, {type:"application/pdf"});
+}
+
+/* ================= 打印机对接 ================= */
+let serviceOK = false;
+let detected = {printer:"", media:"", mediatype:""};
+const PRINTER_ALIAS = {"HP_Smart_Tank_580_590_series__550ACC__20261031200307": "HP Smart Tank 599"};   // 系统里的长名字 → 页面上显示的短名字
+const SIZE_PRI = [/^4x6\.fullbleed$/i, /^4x6$/i, /4x6|6x4|10x15|102x152|om4x6/i, /100x150/i];
+const PHOTO_RE = /photo|photographic|gloss|相|照片|光面|premium/i;
+/* 打印按钮：只有存在未打印过的照片才可用；打印时也只打印未打印的那些 */
+function unprinted(){ return S.photos.filter(p=>!p.printed); }
+function updatePrintBtn(){ $("btnPrint").disabled = !detected.printer || unprinted().length === 0; }
+/* 连接状态：跟在打印机名后面显示 */
+function setConn(ok){
+  const el = $("connState");
+  el.className = ok ? "ok" : "err";
+  el.textContent = ok ? "✔ 已连接" : "✕ 未连接";
+}
+async function initPrinter(){
+  try{
+    const pr = await (await fetch("/api/printers")).json();
+    const pick = (pr.printers.find(p=>/hp|惠普/i.test(p.name)) || {}).name ||
+                 (pr.printers.some(p=>p.name===pr.default) ? pr.default : (pr.printers[0]||{}).name) || "";
+    detected.printer = pick;
+    // 有简短名字的用简短名字；其余完整显示（不截断），下划线后插入零宽空格，太长时在下划线处换行
+    $("printerName").textContent = !pick ? "未检测到" : (PRINTER_ALIAS[pick] || pick.replace(/_/g, "_\u200B"));
+    if (!pick){ $("btnPrint").disabled = true; return; }
+    const op = await (await fetch("/api/options?printer="+encodeURIComponent(pick))).json();
+    const ps = (op.pagesize||{});
+    detected.media = SIZE_PRI.map(rx=>(ps.choices||[]).find(c=>rx.test(c))).find(Boolean) || "";
+    const mt = (op.mediatype||{});
+    detected.mediatype = (mt.choices||[]).find(c=>PHOTO_RE.test(c)) || "";
+    // PDF 页面尺寸对齐打印机实际纸张规格：4x6=101.6×152.4mm（正好 288×432pt 整数）。
+    // 之前用中国 6寸 102×152mm，fit-to-page 每次都整体缩 0.39%；对齐后无需任何缩放。
+    if (/^(4x6|6x4)/i.test(detected.media)) PAPER = {w:101.6, h:152.4};
+    else if (/100x150/i.test(detected.media)) PAPER = {w:100, h:150};
+    render();
+    updatePrintBtn();
+    setConn(true);
+  }catch(e){
+    $("btnPrint").disabled = true;
+    $("printerName").textContent = "未检测到";   // updatePrintBtn 在此处保持禁用
+    setConn(false);
+  }
+  loadQueue();
+}
+function makeTitle(){
+  const names = [];
+  for (const p of S.photos) if (!names.includes(p.name)) names.push(p.name);
+  return names.length ? names.slice(0,2).join("、") + (names.length>2 ? " 等"+names.length+"个文件" : "") : "手机照片打印";
+}
+let printing = false;
+async function doPrint(){
+  if (printing) return;                             // 防双击：生成/发送期间忽略再次点击
+  if (!detected.printer){ setStatus("err", "未检测到打印机"); return; }
+  printing = true;
+  try{
+  const list = unprinted();
+  if (!list.length){ setStatus("err", "照片都已打印过，不能重复打印（如卡纸需重打，请在任务面板重置记录）"); return; }
+  const all = S.photos;
+  S.photos = list;                                  // 只生成未打印照片的 PDF
+  // 先把还没解析出地名的照片补解析一遍（选照片后台解析可能失败/未完成），等出来再打印
+  const pending = list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place);
+  if (pending.length){
+    setStatus("", "正在解析拍摄地点…（" + pending.length + " 张）");
+    for (const p of pending) await resolvePlace(p);
+    render();
+    const missing = list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place).length;
+    if (missing) setStatus("", missing + " 张地点没解析到（可能无网络），先用经纬度打印");
+  }
+  setStatus("", "正在生成 PDF…");
+  let blob;
+  try{ blob = await buildPDFBytes(); }
+  catch(e){ S.photos = all; render(); setStatus("err", "✕ " + e.message); return; }
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  setStatus("", "正在发送到打印机…（" + list.length + " 张照片）");
+  try{
+    const r = await fetch("/api/print", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({pdf: bytesToB64(buf), printer: detected.printer,
+        copies: 1, media: detected.media, mediatype: detected.mediatype,
+        mediatype_name: "MediaType", quality: true, fit: false, title: makeTitle(),  /* PDF=打印机原尺寸，禁止 CUPS 再缩放 */
+        meta: {paper: {w: PAPER.w, h: PAPER.h, mode: S.fill === "contain" ? "6寸双4寸·完整照片" : "6寸双4寸·满屏裁剪"},
+          photos: list.map(p=>({name: p.name,
+            w: p.img.naturalWidth || p.img.width, h: p.img.naturalHeight || p.img.height,
+            place: (p.exif && p.exif.place) || "", dt: (p.exif && p.exif.dt) || ""}))}})});
+    const d = await r.json();
+    S.photos = all; render();
+    if (d.ok){ setStatus("ok", "✔ 已发送，共 " + list.length + " 张新照片"); markPrinted(list); list.forEach(p=>p.printed = true); render(); updatePrintBtn(); loadQueue(); }
+    else setStatus("err", "✕ " + (d.error||"打印失败"));
+    updatePrintBtn();
+  }catch(e){ S.photos = all; render(); setStatus("err", "✕ 发送失败：" + e.message); }
+  }finally{ printing = false; updatePrintBtn(); }
+}
+async function doDownload(){
+  if (!S.photos.length){ setStatus("err", "请先添加照片"); return; }
+  let blob;
+  try{ blob = await buildPDFBytes(); }
+  catch(e){ setStatus("err", "✕ " + e.message); return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "手机照片_6寸_" + S.photos.length + "张.pdf";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  setStatus("ok", "✔ PDF 已下载（可发给别人代打）");
+}
+
+/* ================= 打印队列 ================= */
+let queueOpen = false;
+async function loadQueue(){
+  if (!detected.printer) return;
+  let jobs = [];
+  try{ jobs = (await (await fetch("/api/queue?printer="+encodeURIComponent(detected.printer))).json()).jobs || []; }
+  catch(e){ return; }
+  const total = jobs.reduce((s,j)=>s+(j.photos||0), 0);
+  $("qBtn").textContent = !jobs.length ? "📋 待打印 0" :
+    "📋 待打印 " + jobs.length + " 个任务" + (total ? " · " + total + " 张" : "");
+  const box = $("queueBox");
+  if (!queueOpen){ box.style.display = "none"; fitPreview(); return; }   // 面板收起后预览区变高，按新高度重画
+  box.style.display = "block";
+  box.innerHTML = jobs.length
+    ? jobs.map(j=>'<div class="job"><span class="n">#'+j.job+' · '+(j.name||'（未记录）')+(j.photos?'（'+j.photos+'张）':'')+'</span><button class="c" data-job="'+j.job+'">取消</button></div>').join("")
+    : '<div class="empty">✔ 队列是空的</div>';
+  box.innerHTML += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
+    (jobs.length ? '<button class="c" id="cancelAllInPanel" style="color:#fff;background:#dc2626;padding:6px 12px">取消全部</button>' : '<span></span>') +
+    '<button class="c" id="resetPrinted" style="color:#6b7280;background:#f0f1f3">重置已打印记录</button></div>';
+  const ca = box.querySelector("#cancelAllInPanel");
+  if (ca) ca.onclick = async ()=>{
+    try{ await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({printer: detected.printer})}); }catch(e){}
+    setStatus("ok", "✔ 已取消全部任务"); loadQueue();
+  };
+  const rp = box.querySelector("#resetPrinted");
+  if (rp) rp.onclick = ()=>{ if (confirm("确定清除已打印记录吗？（本机与打印服务的记录都会清空，之后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); fetch("/api/reset_printed", {method:"POST"}).catch(()=>{}); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
+  box.querySelectorAll("button[data-job]").forEach(b=> b.onclick = ()=>cancelJob(+b.dataset.job));
+  fitPreview();   // 面板展开后预览区变矮，按新高度重画
+}
+async function cancelJob(job){
+  try{
+    await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({printer: detected.printer, job})});
+  }catch(e){}
+  loadQueue();
+}
+
+/* ================= 界面绑定 ================= */
+function setFill(v){ S.fill = v; syncFillUI(); render(); }
+function syncFillUI(){
+  const c = $("fillCover"), t = $("fillContain");
+  if (!c) return;
+  c.classList.toggle("on", S.fill === "cover");
+  t.classList.toggle("on", S.fill === "contain");
+}
+function bindUI(){
+  const dz = $("dropZone"), fi = $("fileInput");
+  dz.onclick = ()=>fi.click();
+  fi.onchange = ()=>{ addPhotos(fi.files); fi.value = ""; };
+  ["dragover","dragenter"].forEach(ev=>dz.addEventListener(ev, e=>e.preventDefault()));
+  dz.addEventListener("drop", e=>{ e.preventDefault(); addPhotos(e.dataTransfer.files); });
+  $("qBtn").onclick = ()=>{ queueOpen = !queueOpen; loadQueue(); };
+  $("btnPrint").onclick = doPrint;
+  updatePrintBtn();
+  syncFillUI();
+  $("fillCover").onclick = ()=>setFill("cover");
+  $("fillContain").onclick = ()=>setFill("contain");
+  window.addEventListener("resize", fitPreview);
+}
+function setStatus(cls, msg){ const el = $("status"); el.className = cls; el.textContent = msg; fitPreview(); }   // 提示行出现/消失会改变预览区高度
+
+/* ================= 启动 ================= */
+bindUI();
+render();
+initPrinter();
+setInterval(loadQueue, 15000);
+</script>
+</body>
+</html>

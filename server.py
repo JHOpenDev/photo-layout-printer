@@ -465,7 +465,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path  # 容忍查询串，/m?t=xx 也能命中
-        if path in ("/m", "/mobile", "/mobile.html"):
+        if path in ("/m4", "/mobile4", "/mobile4.html"):
+            try:
+                with open(os.path.join(ROOT, "mobile4.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+            except OSError as e:
+                self._send(500, json.dumps({"error": str(e)}).encode())
+        elif path in ("/m", "/mobile", "/mobile.html"):
             try:
                 with open(os.path.join(ROOT, "mobile.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
