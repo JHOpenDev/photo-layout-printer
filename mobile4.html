@@ -96,7 +96,7 @@ const $ = id => document.getElementById(id);
 const MM2PT = 72/25.4;
 let PAPER = {w:102, h:152};            // 6寸 相纸（竖向）；探测到打印机 4x6 媒体后对齐其实际尺寸
 const GAP = 2;                          // 两张之间的下刀缝
-let S = { photos: [], stampInfo: true, fill: "contain" }; // 每次打开默认完整照片，手动切换只在当前页面有效
+let S = { photos: [], stampInfo: false, fill: "contain" }; // M4 不盖拍摄时间/地址；每次打开默认完整照片
 localStorage.removeItem("mobileFill");                    // 清理旧版本保存的模式，避免误解
 let printerCaps = { pagesizes: [], printer: "" };
 
@@ -247,6 +247,7 @@ async function resolvePlace(p){
   return false;
 }
 async function geocodeMissing(){
+  if (!S.stampInfo) return;   // M4 不盖章，无需为显示地址额外联网解析
   let changed = false;
   for (const p of S.photos){
     const ex = p.exif;
@@ -549,7 +550,7 @@ async function doPrint(){
   const all = S.photos;
   S.photos = list;                                  // 只生成未打印照片的 PDF
   // 先把还没解析出地名的照片补解析一遍（选照片后台解析可能失败/未完成），等出来再打印
-  const pending = list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place);
+  const pending = S.stampInfo ? list.filter(p=>p.exif && p.exif.lat !== null && p.exif.lat !== undefined && !p.exif.place) : [];
   if (pending.length){
     setStatus("", "正在解析拍摄地点…（" + pending.length + " 张）");
     for (const p of pending) await resolvePlace(p);
