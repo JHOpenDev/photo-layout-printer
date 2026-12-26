@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-A local one-click photo layout & printing studio for macOS: **auto-fit two 3-inch photos on one 4×6" sheet**, plus A4 layouts, single full-bleed prints, ID-photo layouts and more, with automatic photo-paper handling for HP printers and a print queue manager. Vanilla HTML/JS + Python standard library only — **zero third-party dependencies**.
+A local one-click photo layout & printing studio for macOS: **auto-fit two 4-inch photos on one 4×6" sheet**, plus A4 layouts, single full-bleed prints, ID-photo layouts and more, with automatic photo-paper handling for HP printers and a print queue manager. Vanilla HTML/JS + Python standard library only — **zero third-party dependencies**.
 
 ![Screenshot](docs/screenshot.png)
 

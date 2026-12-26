@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>照片排版打印 · 6寸纸双3寸</title>
+<title>照片排版打印 · 6寸纸双4寸</title>
 <style>
 :root{--bg:#eef0f3;--card:#fff;--line:#e3e6ea;--txt:#1d2129;--sub:#6b7280;--acc:#2563eb;--warn:#b45309;--ok:#15803d}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -84,7 +84,7 @@ select,input[type=number],input[type=text]{width:100%;padding:5px 8px;border:1px
 </style>
 </head>
 <body>
-<header><h1>照片排版打印</h1><span class="sub">6寸相纸（10.2×15.2cm）· 默认排两张 3寸（5.5×8.4cm）· 支持惠普照片纸直打</span></header>
+<header><h1>照片排版打印</h1><span class="sub">6寸相纸（10.2×15.2cm）· 默认排两张 4寸（横放 10.2×7.6cm）· 支持惠普照片纸直打</span></header>
 <main>
 <aside>
   <div class="card">
@@ -146,7 +146,7 @@ select,input[type=number],input[type=text]{width:100%;padding:5px 8px;border:1px
       <input type="number" id="stampFsIn" min="2" max="8" step="0.2" style="width:62px;padding:4px 6px">
       <span style="font-size:12px;color:var(--sub)">mm（默认 3.4）</span>
     </div>
-    <div class="hintline">「铺满纸面」按第一张照片的宽高比放大格子。边距 0 + 纸张规格选 4x6.Fullbleed（无边框）时照片完全贴边；默认间距 2mm 是留出下刀位置，可自行改为 0。需要严格 3寸 等标准尺寸时选「标准冲印尺寸」。</div>
+    <div class="hintline">「铺满纸面」按第一张照片的宽高比放大格子。边距 0 + 纸张规格选 4x6.Fullbleed（无边框）时照片完全贴边；默认双4寸为间距 0 的标准尺寸，两张横放 4寸刚好排满一张 6寸纸。其他标准尺寸可选「标准冲印尺寸」。</div>
   </div>
 </aside>
 
@@ -154,7 +154,7 @@ select,input[type=number],input[type=text]{width:100%;padding:5px 8px;border:1px
   <div id="summaryBar"><span id="summary"></span></div>
   <div id="previewWrap" style="position:relative">
     <canvas id="cv"></canvas>
-    <div id="emptyHint">把照片拖进左侧列表开始排版<br>（当前预览：6寸纸 · 两张3寸的空格）</div>
+    <div id="emptyHint">把照片拖进左侧列表开始排版<br>（当前预览：6寸纸 · 两张4寸的空格）</div>
   </div>
   <div id="printBar">
     <div class="fld" style="flex:1;min-width:170px"><span>打印机</span>
@@ -199,9 +199,9 @@ const PRESET_PHOTO = [
 const S = {
   photos: [],                 // {id, name, img, copies}
   paper: {w:102, h:152, name:'6寸'},
-  photo: {w:55,  h:84,  name:'3寸'},
-  orient:'v', rotateMode:'auto', gap:2, margin:0, bleed:0,
-  cut:true, fill:'cover', perSheet:0, sizeMode:'fill', printMode:'layout', stampInfo:true, stampFs:3.4,
+  photo: {w:76,  h:102, name:'4寸'},
+  orient:'v', rotateMode:'auto', gap:0, margin:0, bleed:0,
+  cut:true, fill:'cover', perSheet:2, sizeMode:'std', printMode:'layout', stampInfo:true, stampFs:3.4,
 };
 const $ = id => document.getElementById(id);
 
@@ -209,7 +209,7 @@ const $ = id => document.getElementById(id);
 function save(){ try{ localStorage.setItem('photoPrintSettings', JSON.stringify({
   paper:S.paper, photo:S.photo, orient:S.orient, rotateMode:S.rotateMode, gap:S.gap,
   margin:S.margin, bleed:S.bleed, cut:S.cut, fill:S.fill, perSheet:S.perSheet,
-  sizeMode:S.sizeMode, printMode:S.printMode, stampInfo:S.stampInfo, stampFs:S.stampFs, sv:2 })); }catch(e){} }
+  sizeMode:S.sizeMode, printMode:S.printMode, stampInfo:S.stampInfo, stampFs:S.stampFs, sv:3 })); }catch(e){} }
 function load(){ try{
   const d = JSON.parse(localStorage.getItem('photoPrintSettings')||'null');
   if(d){
@@ -219,6 +219,12 @@ function load(){ try{
     delete d.rotate;
     // v1 设置迁移：白边收窄到贴边（边距0/间距2）
     if ((d.sv||1) < 2){ d.gap = 2; d.margin = 0; d.sv = 2; }
+    // v3：原默认「6寸纸双3寸」改为「6寸纸双4寸」。只迁移旧的默认双格配置，不动自定义尺寸
+    if ((d.sv||1) < 3 && d.photo && d.photo.w===55 && d.photo.h===84 &&
+        (!d.perSheet || d.perSheet===2) && (d.printMode||'layout')==='layout'){
+      d.photo = {w:76, h:102, name:'4寸'};
+      d.gap = 0; d.margin = 0; d.perSheet = 2; d.sizeMode = 'std'; d.sv = 3;
+    }
     Object.assign(S, d);
   }
 }catch(e){} }
