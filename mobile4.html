@@ -96,7 +96,7 @@ const $ = id => document.getElementById(id);
 const MM2PT = 72/25.4;
 let PAPER = {w:102, h:152};            // 6寸 相纸（竖向）；探测到打印机 4x6 媒体后对齐其实际尺寸
 const GAP = 2;                          // 两张之间的下刀缝
-let S = { photos: [], stampInfo: false, fill: "contain" }; // M4 不盖拍摄时间/地址；每次打开默认完整照片
+let S = { photos: [], stampInfo: true, fill: "contain" };  // M4 按同页照片的时间/地点决定是否盖章；每次打开默认完整照片
 localStorage.removeItem("mobileFill");                    // 清理旧版本保存的模式，避免误解
 let printerCaps = { pagesizes: [], printer: "" };
 
@@ -247,7 +247,6 @@ async function resolvePlace(p){
   return false;
 }
 async function geocodeMissing(){
-  if (!S.stampInfo) return;   // M4 不盖章，无需为显示地址额外联网解析
   let changed = false;
   for (const p of S.photos){
     const ex = p.exif;
@@ -258,6 +257,25 @@ async function geocodeMissing(){
   }
 }
 function rmPhoto(i){ S.photos.splice(i,1); render(); updatePrintBtn(); setStatus("", ""); }
+
+/* 同页两张照片是否属于同一组拍摄信息：同一天，且地点一致或坐标约 1km 内。
+   日期缺失时不擅自合并；两张都没有地点信息时，按同一未知地点处理。 */
+function stampGpsKey(ex){
+  if (!ex || ex.lat === null || ex.lat === undefined || ex.lon === null || ex.lon === undefined) return "";
+  const lat = Number(ex.lat), lon = Number(ex.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "";
+  return lat.toFixed(2) + "," + lon.toFixed(2);
+}
+function sameStampGroup(a, b){
+  const ea = a.exif || {}, eb = b.exif || {};
+  const da = (ea.dt || "").slice(0, 10), db = (eb.dt || "").slice(0, 10);
+  if (!da || da !== db) return false;
+  const pa = (ea.place || "").trim(), pb = (eb.place || "").trim();
+  if (pa && pb && pa === pb) return true;
+  const ga = stampGpsKey(ea), gb = stampGpsKey(eb);
+  if (ga || gb) return !!ga && ga === gb;
+  return !pa && !pb;
+}
 
 /* ================= 排版（6寸纸双4寸：上下两个横放4寸格） ================= */
 function computeAll(){
@@ -273,8 +291,11 @@ function computeAll(){
         const iw = p.img.naturalWidth || p.img.width, ih = p.img.naturalHeight || p.img.height;
         rotC = iw < ih;   // 4寸格横放：竖版照片在格内旋转90°，横版保持原方向
       }
-      slots.push({x:0, y:j*(PAPER.h/2), w:PAPER.w, h:PAPER.h/2, photo:p, rotC});
+      slots.push({x:0, y:j*(PAPER.h/2), w:PAPER.w, h:PAPER.h/2, photo:p, rotC, stamp:!!p});
     }
+    // 同页两张同一天、同地点：只留第二张右下角的日期地点；日期或地点不同则两张都盖
+    if (slots[0].photo && slots[1].photo && sameStampGroup(slots[0].photo, slots[1].photo))
+      slots[0].stamp = false;
     sheets.push(slots);
   }
   return {paper:PAPER, sheets, per:2, used:q.length, dual4:true};
@@ -377,7 +398,7 @@ function render(){
       if (s.photo){
         ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, sw2, sh2); ctx.clip();
         drawFit(ctx, s.photo.img, sx, sy, sw2, sh2, s.rotC, S.fill);
-        if (S.stampInfo) drawStamp(ctx, sx, sy, sw2, sh2, s.rotC, s.photo.exif, k, s.photo.img, S.fill);
+        if (S.stampInfo && s.stamp) drawStamp(ctx, sx, sy, sw2, sh2, s.rotC, s.photo.exif, k, s.photo.img, S.fill);
         ctx.restore();
         // 每个4寸格都有独立删除入口，索引对应整批照片
         const del = document.createElement("button");
@@ -414,7 +435,7 @@ function bytesToB64(bytes){
   for (let i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+CH));
   return btoa(bin);
 }
-function rasterizeSlot(img, wMM, hMM, rot, exif){
+function rasterizeSlot(img, wMM, hMM, rot, exif, stamp){
   const dpi = 300;
   const tw = Math.max(16, Math.round(wMM/25.4*dpi));
   const th = Math.max(16, Math.round(hMM/25.4*dpi));
@@ -422,7 +443,7 @@ function rasterizeSlot(img, wMM, hMM, rot, exif){
   const x = c.getContext("2d");
   x.fillStyle = "#ffffff"; x.fillRect(0, 0, tw, th);
   drawFit(x, img, 0, 0, tw, th, rot, S.fill);
-  if (S.stampInfo) drawStamp(x, 0, 0, tw, th, rot, exif, dpi/25.4, img, S.fill);
+  if (S.stampInfo && stamp) drawStamp(x, 0, 0, tw, th, rot, exif, dpi/25.4, img, S.fill);
   return new Promise(res=>c.toBlob(b=>res(b), "image/jpeg", 0.92));
 }
 async function buildPDFBytes(){
@@ -439,10 +460,10 @@ async function buildPDFBytes(){
       const rot = s.rotC;
       const tw = Math.max(16, Math.round(s.w/25.4*300));
       const th = Math.max(16, Math.round(s.h/25.4*300));
-      const key = s.photo.id+"#"+tw+"x"+th;
+      const key = s.photo.id+"#"+tw+"x"+th+"#"+(s.stamp ? "stamp" : "plain");
       let idx = keyMap.get(key);
       if (idx === undefined){
-        const blob = await rasterizeSlot(s.photo.img, s.w, s.h, rot, s.photo.exif);
+        const blob = await rasterizeSlot(s.photo.img, s.w, s.h, rot, s.photo.exif, s.stamp);
         const buf = new Uint8Array(await blob.arrayBuffer());
         idx = images.length; images.push({w:tw, h:th, bytes:buf});
         keyMap.set(key, idx);
