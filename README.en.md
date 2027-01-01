@@ -45,7 +45,7 @@ On the same WiFi, open `http://<computer-ip>:8791/m` (e.g. `http://192.168.1.198
 - Landscape photos auto-rotate so the print comes out landscape 4×6"
 - Capture time and GPS place names are read automatically (Chinese place names via OpenStreetMap reverse geocoding) and stamped on the bottom-right corner
 - The independent `/m4` page places two 4-inch photos on one 4×6" sheet. When both photos were taken on the same day at the same place, only the second carries the date/place stamp; otherwise both are stamped
-- **Duplicate-print guard**: printed photos are registered locally by content hash; re-printing is intercepted with a warning, and thumbnails carry a "printed" badge. To reprint after a paper jam, hit "Reset printed records" in the 「📋 Jobs」 panel. Jobs that never came out (cancelled, aborted or timed out) are released automatically, so those photos can be printed again without resetting
+- **Duplicate-print guard**: printed photos are registered locally by content hash; re-printing is intercepted with a warning, and thumbnails carry a "printed" badge. To reprint after a paper jam, use "Reset current photos" in the 「📋 Jobs」 panel to reset only the photos currently added, leaving all other history intact; a separate "Reset all records" remains available. Jobs that never came out (cancelled, aborted or timed out) are released automatically, so those photos can be printed again without resetting
 
 ## Layout
 

@@ -646,6 +646,24 @@ function applyReleases(list){
   else if (worst) setStatus("err", "✕ " + what + "（打印机中止了任务），照片可以重新打印");
   else setStatus("ok", "✔ " + what + "（已取消），照片可以重新打印");
 }
+async function resetSelectedPhotos(){
+  const list = S.photos.slice();
+  if (!list.length){ setStatus("err", "请先添加需要重置的照片"); return; }
+  if (!confirm("只重置当前添加的 " + list.length + " 张照片吗？其他已打印记录都会保留。")) return;
+  const h = loadPrinted();
+  for (const p of list){ delete h[p.hash]; p.printed = false; }
+  savePrinted(h); render(); updatePrintBtn();
+  try{
+    const r = await fetch("/api/reset_printed", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({photos: list.map(p=>({name:p.name,
+        w:p.img.naturalWidth || p.img.width, h:p.img.naturalHeight || p.img.height,
+        dt:(p.exif && p.exif.dt) || ""}))})});
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || "重置失败");
+    await loadQueue();
+    setStatus("ok", "✔ 已重置当前 " + list.length + " 张照片，其他已打印记录未改动");
+  }catch(e){ setStatus("err", "本机记录已重置，但打印服务重置失败：" + e.message); }
+}
 async function loadQueue(){
   if (!detected.printer) return;
   let jobs = [], released = [];
@@ -663,15 +681,19 @@ async function loadQueue(){
     : '<div class="empty">✔ 队列是空的</div>';
   box.innerHTML += '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">' +
     (jobs.length ? '<button class="c" id="cancelAllInPanel" style="color:#fff;background:#dc2626;padding:6px 12px">取消全部</button>' : '<span></span>') +
-    '<button class="c" id="resetPrinted" style="color:#6b7280;background:#f0f1f3">重置已打印记录</button></div>';
+    '<span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
+    '<button class="c" id="resetSelected" style="color:#1d4ed8;background:#eff6ff;padding:6px 9px">重置当前照片</button>' +
+    '<button class="c" id="resetPrinted" style="color:#6b7280;background:#f0f1f3;padding:6px 9px">重置全部记录</button></span></div>';
   const ca = box.querySelector("#cancelAllInPanel");
   if (ca) ca.onclick = async ()=>{
     try{ await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({printer: detected.printer})}); }catch(e){}
     setStatus("ok", "✔ 已取消全部任务"); loadQueue(); setTimeout(loadQueue, 4000);   /* CUPS 几秒后才把任务移出队列，到时才释放照片 */
   };
+  const rs = box.querySelector("#resetSelected");
+  if (rs) rs.onclick = resetSelectedPhotos;
   const rp = box.querySelector("#resetPrinted");
-  if (rp) rp.onclick = ()=>{ if (confirm("确定清除已打印记录吗？（本机与打印服务的记录都会清空，之后同一张照片可以再次打印）")){ localStorage.removeItem("printedHistory"); fetch("/api/reset_printed", {method:"POST"}).catch(()=>{}); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 已打印记录已清空"); } };
+  if (rp) rp.onclick = ()=>{ if (confirm("确定清除全部已打印记录吗？（本机与打印服务的所有记录都会清空）")){ localStorage.removeItem("printedHistory"); fetch("/api/reset_printed", {method:"POST"}).catch(()=>{}); S.photos.forEach(p=>p.printed = false); render(); updatePrintBtn(); loadQueue(); setStatus("ok", "✔ 全部已打印记录已清空"); } };
   box.querySelectorAll("button[data-job]").forEach(b=> b.onclick = ()=>cancelJob(+b.dataset.job));
   fitPreview();   // 面板展开后预览区变矮，按新高度重画
 }

@@ -187,16 +187,49 @@ def save_sigs(seen):
         json.dump(dict(items), f, ensure_ascii=False, indent=1)
     os.replace(tmp, PRINTED_SIGS)
 
+def photo_meta_key(p):
+    """照片属性键：与防重复签名使用同一套字段，重置时不受额外的内容指纹字段影响"""
+    return "%s:%s:%s:%s" % (p.get("name", ""), p.get("w", ""), p.get("h", ""), p.get("dt", ""))
+
 def photo_signature(data, pdf):
     """这批打印的唯一签名：手机端按照片内容属性（文件名+尺寸+拍摄时间），
     桌面端（无 meta）按 PDF 内容哈希。跨设备/跨页面都一致。"""
     photos = ((data.get("meta") or {}).get("photos")) or []
     if photos:
-        key = "|".join(sorted("%s:%s:%s:%s" % (p.get("name",""), p.get("w",""),
-                                               p.get("h",""), p.get("dt","")) for p in photos))
+        key = "|".join(sorted(photo_meta_key(p) for p in photos))
     else:
         key = "pdf:" + hashlib.sha256(pdf).hexdigest()
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+
+def reset_printed_records(data=None):
+    """重置已打印记录。data=None 是原有的全部清空；传 photos 时只重置当前这些照片。
+    历史里完全由这些照片组成的批次一并解除；含其他照片的混合批次保留，避免误重置。"""
+    if data is None:
+        with _sigs_lock:
+            try:
+                os.remove(PRINTED_SIGS)
+            except OSError:
+                pass
+        return {"ok": True, "mode": "all"}
+    photos = data.get("photos")
+    if not isinstance(photos, list) or not photos:
+        return {"ok": False, "error": "请先添加需要重置的照片"}
+    selected = {photo_meta_key(p) for p in photos if isinstance(p, dict)}
+    if not selected:
+        return {"ok": False, "error": "照片信息不完整，无法重置"}
+    sigs = {photo_signature({"meta": {"photos": photos}}, b"")}
+    for rec in load_print_log():
+        rp = (rec.get("meta") or {}).get("photos") or []
+        if rp and all(photo_meta_key(p) in selected for p in rp):
+            sigs.add(rec.get("sig") or photo_signature({"meta": {"photos": rp}}, b""))
+    with _sigs_lock:
+        seen = load_sigs()
+        removed = [sig for sig in sigs if sig in seen]
+        for sig in removed:
+            del seen[sig]
+        if removed:
+            save_sigs(seen)
+    return {"ok": True, "mode": "selected", "photos": len(photos), "removed": len(removed)}
 
 def sig_seen(sig):
     """返回该签名上次打印时间；没打过返回 None"""
@@ -712,19 +745,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, b'{"error":"not found"}')
 
     def do_POST(self):
-        if self.path == "/api/reset_printed":
-            with _sigs_lock:
-                try:
-                    os.remove(PRINTED_SIGS)
-                except OSError:
-                    pass
-            return self._send(200, json.dumps({"ok": True}).encode())
+        # 兼容旧页面的无 body 全部重置；带 photos 的 body 则只重置当前照片
+        if self.path == "/api/reset_printed" and int(self.headers.get("Content-Length") or 0) == 0:
+            return self._send(200, json.dumps(reset_printed_records()).encode())
         try:
             n = int(self.headers.get("Content-Length") or 0)
             data = json.loads(self.rfile.read(n))
         except Exception:
             return self._send(400, b'{"ok":false,"error":"bad request"}')
-        if self.path == "/api/print":
+        if self.path == "/api/reset_printed":
+            self._send(200, json.dumps(reset_printed_records(data), ensure_ascii=False).encode())
+        elif self.path == "/api/print":
             self._send(200, json.dumps(handle_print(data)).encode())
         elif self.path == "/api/cancel":
             self._send(200, json.dumps(cancel_print_jobs(
